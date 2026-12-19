@@ -1,0 +1,280 @@
+package core
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// serverConfigMu 保护管理端所有服务端配置读改写操作。
+var serverConfigMu sync.Mutex
+
+// ErrRoutingConflict 表示当前用户配置已被其他页面更新。
+var ErrRoutingConflict = errors.New("配置已更新，请重新加载后再保存")
+
+// RoutingStore 读写服务端配置中的路由草稿和运行快照。
+type RoutingStore struct {
+	// Path 是服务端配置路径，为空时使用安装路径。
+	Path string
+}
+
+// routingEntry 保存稳定用户 ID 对应的草稿和并发版本。
+type routingEntry struct {
+	// Policy 是不会向客户端暴露认证哈希的可编辑配置。
+	Policy RoutingPolicy `json:"policy"`
+	// Version 只在该用户保存时递增。
+	Version uint64 `json:"version"`
+}
+
+// routingState 保存各用户草稿以及管理员应用状态。
+type routingState struct {
+	// Entries 使用数据库用户 ID 索引，避免用户名变更造成归属变化。
+	Entries map[string]routingEntry `json:"entries"`
+	// Revision 每次草稿保存后递增。
+	Revision uint64 `json:"revision"`
+	// AppliedRevision 记录最近一次成功重启使用的版本。
+	AppliedRevision uint64 `json:"applied_revision"`
+}
+
+// RoutingSnapshot 是提供给当前用户的设置及状态。
+type RoutingSnapshot struct {
+	// Policy 仅包含当前用户可编辑的设置。
+	Policy RoutingPolicy `json:"policy"`
+	// Version 用于防止覆盖同一用户的并发编辑。
+	Version uint64 `json:"version"`
+	// Pending 表示至少有一个草稿等待管理员应用。
+	Pending bool `json:"pending"`
+}
+
+// path 返回实际服务端配置路径。
+func (s RoutingStore) path() string {
+	if s.Path != "" {
+		return s.Path
+	}
+	return configPath
+}
+
+// read 读取整个配置并保留与用户路由无关的原始字段。
+func (s RoutingStore) read() (map[string]json.RawMessage, routingState, error) {
+	var root map[string]json.RawMessage
+	state := routingState{Entries: make(map[string]routingEntry)}
+	data, err := os.ReadFile(s.path())
+	if err != nil {
+		return nil, state, fmt.Errorf("读取服务端配置失败：%w", err)
+	}
+	if err := json.Unmarshal(data, &root); err != nil || root == nil {
+		return nil, state, fmt.Errorf("服务端配置不是有效 JSON 对象")
+	}
+	if raw := root["web_user_routing"]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return nil, state, fmt.Errorf("读取路由草稿失败：%w", err)
+		}
+	}
+	if state.Entries == nil {
+		state.Entries = make(map[string]routingEntry)
+	}
+	return root, state, nil
+}
+
+// Get 只返回指定用户的草稿，尚无草稿时读取当前运行配置或默认直连。
+func (s RoutingStore) Get(user *User) (RoutingSnapshot, error) {
+	serverConfigMu.Lock()
+	defer serverConfigMu.Unlock()
+	root, state, err := s.read()
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	entry, exists := state.Entries[strconv.FormatUint(uint64(user.ID), 10)]
+	var active map[string]json.RawMessage
+	if raw := root["user_routing"]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &active); err != nil {
+			return RoutingSnapshot{}, fmt.Errorf("运行中的用户路由格式无效")
+		}
+	}
+	if !exists {
+		for _, raw := range active {
+			if routingIdentity(raw) == user.EncryptPass {
+				if err := json.Unmarshal(raw, &entry.Policy); err != nil {
+					return RoutingSnapshot{}, err
+				}
+				break
+			}
+		}
+	}
+	policy, err := ValidateRouting(entry.Policy)
+	// 密码变更后旧快照的哈希已失效，即使草稿没改也应提示管理员重新应用。
+	managed := active["web-user-"+strconv.FormatUint(uint64(user.ID), 10)]
+	pending := state.Revision != state.AppliedRevision || (exists && routingIdentity(managed) != user.EncryptPass)
+	return RoutingSnapshot{Policy: policy, Version: entry.Version, Pending: pending}, err
+}
+
+// Save 校验当前用户版本并原子保存草稿，不重启服务或修改运行路由。
+func (s RoutingStore) Save(user *User, policy RoutingPolicy, version uint64) (RoutingSnapshot, error) {
+	policy, err := ValidateRouting(policy)
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	serverConfigMu.Lock()
+	defer serverConfigMu.Unlock()
+	root, state, err := s.read()
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	id := strconv.FormatUint(uint64(user.ID), 10)
+	entry := state.Entries[id]
+	if entry.Version != version {
+		return RoutingSnapshot{}, ErrRoutingConflict
+	}
+	entry = routingEntry{Policy: policy, Version: version + 1}
+	state.Entries[id] = entry
+	state.Revision++
+	root["web_user_routing"], err = json.Marshal(state)
+	if err == nil {
+		err = s.write(root)
+	}
+	return RoutingSnapshot{Policy: policy, Version: entry.Version, Pending: true}, err
+}
+
+// Apply 根据当前数据库身份生成运行配置，成功重启后才标记已应用。
+func (s RoutingStore) Apply(users []*User, restart func() error) error {
+	serverConfigMu.Lock()
+	defer serverConfigMu.Unlock()
+	root, state, err := s.read()
+	if err != nil {
+		return err
+	}
+	var active map[string]json.RawMessage
+	if raw := root["user_routing"]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &active); err != nil {
+			return fmt.Errorf("运行中的用户路由格式无效")
+		}
+	}
+	if active == nil {
+		active = make(map[string]json.RawMessage)
+	}
+	// 清理管理端旧快照，已删除用户不会继续占用认证身份。
+	for key := range active {
+		if strings.HasPrefix(key, "web-user-") {
+			delete(active, key)
+		}
+	}
+	seenIdentities := make(map[string]uint)
+	for _, user := range users {
+		if previous, exists := seenIdentities[user.EncryptPass]; exists {
+			return fmt.Errorf("用户 %d 和 %d 使用相同认证身份，无法隔离路由", previous, user.ID)
+		}
+		seenIdentities[user.EncryptPass] = user.ID
+		id := strconv.FormatUint(uint64(user.ID), 10)
+		entry, exists := state.Entries[id]
+		if !exists {
+			continue
+		}
+		policy, err := ValidateRouting(entry.Policy)
+		if err != nil {
+			return fmt.Errorf("用户 %d 的路由无效：%w", user.ID, err)
+		}
+		decoded, err := hex.DecodeString(user.EncryptPass)
+		if err != nil || len(decoded) != 28 {
+			return fmt.Errorf("用户 %d 的认证身份无效", user.ID)
+		}
+		// 身份只能来自数据库，页面请求不能提交或更改认证哈希。
+		for key, raw := range active {
+			if routingIdentity(raw) == user.EncryptPass {
+				delete(active, key)
+			}
+		}
+		out := struct {
+			// RoutingPolicy 是内核支持的出口及规则字段。
+			RoutingPolicy
+			// Hash 使用服务端查询到的当前认证哈希。
+			Hash string `json:"hash"`
+		}{RoutingPolicy: policy, Hash: user.EncryptPass}
+		active["web-user-"+id], err = json.Marshal(out)
+		if err != nil {
+			return err
+		}
+	}
+	root["user_routing"], err = json.Marshal(active)
+	if err != nil {
+		return err
+	}
+	if err := s.write(root); err != nil {
+		return err
+	}
+	if err := restart(); err != nil {
+		return fmt.Errorf("配置已写入，但服务重启失败，仍有待应用变更：%w", err)
+	}
+	state.AppliedRevision = state.Revision
+	root["web_user_routing"], err = json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return s.write(root)
+}
+
+// routingIdentity 仅在服务端解析已有配置的认证绑定，不返回给浏览器。
+func routingIdentity(raw json.RawMessage) string {
+	var identity struct {
+		// Hash 是已有配置的哈希绑定。
+		Hash string `json:"hash"`
+		// Password 兼容已有配置的密码绑定。
+		Password string `json:"password"`
+	}
+	if json.Unmarshal(raw, &identity) != nil {
+		return ""
+	}
+	if identity.Hash != "" {
+		return strings.ToLower(identity.Hash)
+	}
+	if identity.Password != "" {
+		hash := sha256.Sum224([]byte(identity.Password))
+		return fmt.Sprintf("%x", hash)
+	}
+	return ""
+}
+
+// write 将修改后的完整配置编码并通过同目录重命名提交。
+func (s RoutingStore) write(root map[string]json.RawMessage) error {
+	data, err := json.MarshalIndent(root, "", "    ")
+	if err != nil {
+		return err
+	}
+	return writeServerConfig(data, s.path())
+}
+
+// writeServerConfig 保持原文件权限并原子替换，避免中途写入留下损坏配置。
+func writeServerConfig(data []byte, path string) error {
+	if !json.Valid(data) {
+		return fmt.Errorf("配置不是有效 JSON")
+	}
+	mode := os.FileMode(0600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".trojan-config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if err := file.Chmod(mode); err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}

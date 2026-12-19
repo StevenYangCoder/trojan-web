@@ -1,20 +1,19 @@
 package web
 
 import (
-	"embed"
 	"fmt"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	"io/fs"
+	"net"
 	"net/http"
+	"os"
 	"strconv"
+	"time"
 	"trojan/core"
 	"trojan/util"
 	"trojan/web/controller"
 )
-
-//go:embed templates/*
-var f embed.FS
 
 func userRouter(router *gin.Engine) {
 	user := router.Group("/trojan/user")
@@ -23,6 +22,8 @@ func userRouter(router *gin.Engine) {
 			requestUser := RequestUsername(c)
 			c.JSON(200, controller.UserList(requestUser))
 		})
+		// 用户查询保留本人视图，账号增删改和完整列表由管理员操作。
+		user.Use(requireAdmin)
 		user.GET("/page", func(c *gin.Context) {
 			curPageStr := c.DefaultQuery("curPage", "1")
 			pageSizeStr := c.DefaultQuery("pageSize", "10")
@@ -63,49 +64,50 @@ func userRouter(router *gin.Engine) {
 }
 
 func trojanRouter(router *gin.Engine) {
-	router.POST("/trojan/start", func(c *gin.Context) {
+	admin := router.Group("/trojan", requireAdmin)
+	admin.POST("/start", func(c *gin.Context) {
 		c.JSON(200, controller.Start())
 	})
-	router.POST("/trojan/stop", func(c *gin.Context) {
+	admin.POST("/stop", func(c *gin.Context) {
 		c.JSON(200, controller.Stop())
 	})
-	router.POST("/trojan/restart", func(c *gin.Context) {
+	admin.POST("/restart", func(c *gin.Context) {
 		c.JSON(200, controller.Restart())
 	})
-	router.GET("/trojan/loglevel", func(c *gin.Context) {
+	admin.GET("/loglevel", func(c *gin.Context) {
 		c.JSON(200, controller.GetLogLevel())
 	})
-	router.GET("/trojan/export", func(c *gin.Context) {
+	admin.GET("/export", func(c *gin.Context) {
 		result := controller.ExportCsv(c)
 		if result != nil {
 			c.JSON(200, result)
 		}
 	})
-	router.POST("/trojan/import", func(c *gin.Context) {
+	admin.POST("/import", func(c *gin.Context) {
 		c.JSON(200, controller.ImportCsv(c))
 	})
-	router.POST("/trojan/update", func(c *gin.Context) {
+	admin.POST("/update", func(c *gin.Context) {
 		c.JSON(200, controller.Update())
 	})
-	router.POST("/trojan/switch", func(c *gin.Context) {
-		tType := c.DefaultPostForm("type", "trojan")
-		c.JSON(200, controller.SetTrojanType(tType))
+	admin.POST("/switch", func(c *gin.Context) {
+		c.JSON(http.StatusForbidden, gin.H{"code": http.StatusForbidden, "message": "内核固定为 trojan-go，不支持切换类型"})
 	})
-	router.POST("/trojan/loglevel", func(c *gin.Context) {
+	admin.POST("/loglevel", func(c *gin.Context) {
 		slevel := c.DefaultPostForm("level", "1")
 		level, _ := strconv.Atoi(slevel)
 		c.JSON(200, controller.SetLogLevel(level))
 	})
-	router.POST("/trojan/domain", func(c *gin.Context) {
+	admin.POST("/domain", func(c *gin.Context) {
 		c.JSON(200, controller.SetDomain(c.PostForm("domain")))
 	})
-	router.GET("/trojan/log", func(c *gin.Context) {
+	admin.GET("/log", func(c *gin.Context) {
 		controller.Log(c)
 	})
 }
 
 func dataRouter(router *gin.Engine) {
 	data := router.Group("/trojan/data")
+	data.Use(requireAdmin)
 	{
 		data.POST("", func(c *gin.Context) {
 			sID := c.PostForm("id")
@@ -132,6 +134,7 @@ func dataRouter(router *gin.Engine) {
 
 func commonRouter(router *gin.Engine) {
 	common := router.Group("/common")
+	common.Use(requireAdmin)
 	{
 		common.GET("/version", func(c *gin.Context) {
 			c.JSON(200, controller.Version())
@@ -155,14 +158,22 @@ func commonRouter(router *gin.Engine) {
 	}
 }
 
+// staticRouter 提供捆绑构建的原版前端，并兼容旧设置页入口。
 func staticRouter(router *gin.Engine) {
-	staticFs, _ := fs.Sub(f, "templates/static")
-	router.StaticFS("/static", http.FS(staticFs))
-
+	staticFS, err := fs.Sub(f, "templates/static")
+	if err == nil {
+		router.StaticFS("/static", http.FS(staticFS))
+	}
 	router.GET("/", func(c *gin.Context) {
-		indexHTML, _ := f.ReadFile("templates/" + "index.html")
-		c.Writer.Write(indexHTML)
+		index, err := f.ReadFile("templates/index.html")
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"message": "未捆绑管理界面，请独立部署 frontend，或使用 make build 构建完整程序"})
+			return
+		}
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusOK, "text/html; charset=utf-8", index)
 	})
+	router.GET("/routing", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/#/user/routing") })
 }
 
 func noTokenRouter(router *gin.Engine) {
@@ -173,24 +184,44 @@ func noTokenRouter(router *gin.Engine) {
 
 // Start web启动入口
 func Start(host string, port, timeout int, isSSL bool) {
+	// 本地启动使用独立配置和受管理子进程，不调用 Linux 服务或防火墙命令。
+	if os.Getenv("TROJAN_LOCAL_MODE") == "1" {
+		cfg := core.GetConfig()
+		if cfg == nil {
+			fmt.Println("无法读取本地配置")
+			return
+		}
+		localCore = &coreProcess{binary: core.CoreBinaryPath(), config: core.ServerConfigPath(), address: net.JoinHostPort(cfg.LocalAddr, strconv.Itoa(cfg.LocalPort))}
+	}
 	router := gin.Default()
 	router.SetTrustedProxies(nil)
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
-	staticRouter(router)
+	if os.Getenv("TROJAN_WEB_API_ONLY") != "1" {
+		staticRouter(router)
+	}
 	noTokenRouter(router)
 	router.Use(Auth(router, timeout).MiddlewareFunc())
 	trojanRouter(router)
 	userRouter(router)
+	routingRouter(router)
 	dataRouter(router)
 	commonRouter(router)
+	if localCore != nil {
+		controller.CollectTask()
+		if err := runLocal(deploymentHandler(router), host, port, isSSL); err != nil {
+			fmt.Println(err)
+		}
+		return
+	}
 	controller.ScheduleTask()
 	controller.CollectTask()
 	util.OpenPort(port)
+	server := &http.Server{Addr: net.JoinHostPort(host, strconv.Itoa(port)), Handler: deploymentHandler(router), ReadHeaderTimeout: 10 * time.Second}
 	if isSSL {
 		config := core.GetConfig()
 		ssl := &config.SSl
-		router.RunTLS(fmt.Sprintf("%s:%d", host, port), ssl.Cert, ssl.Key)
+		fmt.Println(server.ListenAndServeTLS(ssl.Cert, ssl.Key))
 	} else {
-		router.Run(fmt.Sprintf("%s:%d", host, port))
+		fmt.Println(server.ListenAndServe())
 	}
 }

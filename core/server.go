@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-var configPath = "/usr/local/etc/trojan/config.json"
+var configPath = runtimePath("TROJAN_CONFIG", "/usr/local/etc/trojan/config.json")
 
 // ServerConfig 结构体
 type ServerConfig struct {
@@ -53,7 +53,9 @@ func Save(data []byte, path string) bool {
 	if path == "" {
 		path = configPath
 	}
-	if err := os.WriteFile(path, pretty.Pretty(data), 0644); err != nil {
+	serverConfigMu.Lock()
+	defer serverConfigMu.Unlock()
+	if err := writeServerConfig(pretty.Pretty(data), path); err != nil {
 		fmt.Println(err)
 		return false
 	}
@@ -79,44 +81,50 @@ func GetMysql() *Mysql {
 // WriteMysql 写mysql配置
 func WriteMysql(mysql *Mysql) bool {
 	mysql.Enabled = true
-	data := Load("")
-	result, _ := sjson.SetBytes(data, "mysql", mysql)
-	return Save(result, "")
+	return patchServerConfig(map[string]interface{}{"mysql": mysql})
 }
 
 // WriteTls 写tls配置
 func WriteTls(cert, key, domain string) bool {
-	data := Load("")
-	data, _ = sjson.SetBytes(data, "ssl.cert", cert)
-	data, _ = sjson.SetBytes(data, "ssl.key", key)
-	data, _ = sjson.SetBytes(data, "ssl.sni", domain)
-	return Save(data, "")
+	return patchServerConfig(map[string]interface{}{"ssl.cert": cert, "ssl.key": key, "ssl.sni": domain})
 }
 
 // WriteDomain 写域名
 func WriteDomain(domain string) bool {
-	data := Load("")
-	data, _ = sjson.SetBytes(data, "ssl.sni", domain)
-	return Save(data, "")
+	return patchServerConfig(map[string]interface{}{"ssl.sni": domain})
 }
 
 // WritePassword 写密码
 func WritePassword(pass []string) bool {
-	data := Load("")
-	data, _ = sjson.SetBytes(data, "password", pass)
-	return Save(data, "")
+	return patchServerConfig(map[string]interface{}{"password": pass})
 }
 
 // WritePort 写trojan端口
 func WritePort(port int) bool {
-	data := Load("")
-	data, _ = sjson.SetBytes(data, "local_port", port)
-	return Save(data, "")
+	return patchServerConfig(map[string]interface{}{"local_port": port})
 }
 
 // WriteLogLevel 写日志等级
 func WriteLogLevel(level int) bool {
+	return patchServerConfig(map[string]interface{}{"log_level": level})
+}
+
+// patchServerConfig 将原有配置修改与用户路由保存串行化，保留其他字段。
+func patchServerConfig(fields map[string]interface{}) bool {
+	serverConfigMu.Lock()
+	defer serverConfigMu.Unlock()
 	data := Load("")
-	data, _ = sjson.SetBytes(data, "log_level", level)
-	return Save(data, "")
+	for path, value := range fields {
+		var err error
+		data, err = sjson.SetBytes(data, path, value)
+		if err != nil {
+			fmt.Println(err)
+			return false
+		}
+	}
+	if err := writeServerConfig(pretty.Pretty(data), configPath); err != nil {
+		fmt.Println(err)
+		return false
+	}
+	return true
 }

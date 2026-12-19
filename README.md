@@ -20,6 +20,7 @@ trojan多用户管理部署程序
 - 支持trojan://分享链接和二维码分享(仅限web页面)
 - 支持转化为clash订阅地址并导入到[clash_for_windows](https://github.com/Fndroid/clash_for_windows_pkg/releases)(仅限web页面)
 - 限制用户使用期限
+- 每用户 SOCKS5 出站与 Clash 风格路由设置，入口位于用户管理的“编辑 → 出站与路由”，支持管理员统一应用（[使用说明](docs/user-routing.md)）
 
 ## 安装方式
 *trojan使用请提前准备好服务器可用的域名*  
@@ -99,3 +100,7 @@ Flags:
 ## Thanks
 感谢JetBrains提供的免费GoLand  
 [![avatar](asset/jetbrains.svg)](https://jb.gg/OpenSource)
+
+## 本仓库的前后端构建
+
+原版 Vue 前端位于 `frontend/`。`make build` 构建包含前端的完整程序，`make backend` 构建纯后端。分离部署、API 地址、WebSocket 和本地开发见 [部署说明](docs/deployment.md)。

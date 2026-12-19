@@ -1,0 +1,46 @@
+<template>
+  <el-dialog :model-value="modelValue" :title="index < 0 ? '添加出站节点' : '编辑出站节点'" width="min(560px, 94vw)" @update:model-value="$emit('update:modelValue', $event)" @closed="form.password = ''">
+    <el-form label-position="top" @submit.prevent="save">
+      <el-form-item label="节点名称"><el-input v-model="form.name" maxlength="80" placeholder="例如 jp" autofocus /></el-form-item>
+      <div class="proxy-fields">
+        <el-form-item label="服务器地址"><el-input v-model="form.server" placeholder="IP 或域名，不含协议与端口" /></el-form-item>
+        <el-form-item label="端口"><el-input-number v-model="form.port" :min="1" :max="65535" /></el-form-item>
+      </div>
+      <div class="proxy-fields">
+        <el-form-item label="上游用户名（可选）"><el-input v-model="form.username" autocomplete="off" /></el-form-item>
+        <el-form-item label="上游密码（可选）"><el-input v-model="form.password" type="password" show-password autocomplete="new-password" /></el-form-item>
+      </div>
+      <el-checkbox v-model="form.udp">节点支持 UDP ASSOCIATE</el-checkbox>
+      <p class="hint">类型为 SOCKS5。上游凭据仅用于连接此落地节点。</p>
+      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+    </el-form>
+    <template #footer><el-button @click="$emit('update:modelValue', false)">取消</el-button><el-button type="primary" @click="save">保存节点</el-button></template>
+  </el-dialog>
+</template>
+
+<script setup>
+import { reactive, ref, watch } from 'vue'
+const props = defineProps({ modelValue: Boolean, proxy: Object, index: Number, proxies: Array })
+const emit = defineEmits(['update:modelValue', 'save'])
+const form = reactive({})
+const error = ref('')
+watch(() => props.modelValue, visible => {
+  if (!visible) return
+  Object.assign(form, { name: '', type: 'socks5', server: '', port: 1080, username: '', password: '', udp: false }, props.proxy || {})
+  error.value = ''
+})
+function save() {
+  const value = { ...form, name: form.name.trim(), server: form.server.trim() }
+  if (!value.name || /[,\r\n]/.test(value.name) || ['DIRECT', 'REJECT'].includes(value.name)) { error.value = '节点名称不能为空、包含逗号或使用保留名称。'; return }
+  if (props.proxies.some((other, index) => index !== props.index && other.name === value.name)) { error.value = '节点名称已经存在。'; return }
+  if (!value.server || /[/\s]/.test(value.server) || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535) { error.value = '请填写有效的服务器地址和端口。'; return }
+  if ((!value.username && value.password) || new TextEncoder().encode(value.username).length > 255 || new TextEncoder().encode(value.password).length > 255) { error.value = '上游用户名和密码无效或超过 255 字节。'; return }
+  emit('save', value, props.index); emit('update:modelValue', false)
+}
+</script>
+
+<style scoped>
+.proxy-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.hint { font-size: 12px; color: #606266; line-height: 1.6; }
+@media (max-width: 480px) { .proxy-fields { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+</style>

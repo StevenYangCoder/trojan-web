@@ -1,0 +1,85 @@
+# 前后端源码与部署
+
+`frontend/` 是 Jrohy/trojan-web 的原版 Vue 3 + Element Plus 前端，已合入本项目。上游默认分支本次最新提交为 `b42847e61f92d4fcafa63e450069bd0f2009f9b4`（2023-09-24），见 `frontend/UPSTREAM.md`。Go 管理后端仍在项目根目录，两者共用已有数据库和账号。管理内核固定为 `trojan-go`，忽略历史类型设置，安装与更新均使用 trojan-go；前端和命令行不提供类型切换，旧切换接口返回 403。
+
+出站与路由入口位于用户管理每一行的“编辑 → 出站与路由”，打开时直接选择该用户；侧栏不再单独列出此项。设置页使用用户管理下的 `/#/user/routing?username=用户名` 地址，旧 `/#/routing` 地址自动跳转并保留所选用户，并提供返回用户管理入口。原用户管理、仪表盘和 Trojan 管理页面保留。普通用户只能访问本人的用户资料及路由设置；仪表盘、内核管理、全量账号操作仍需管理员权限。
+
+## 一起打包部署
+
+要求 Node.js 22、npm 和符合 go.mod 要求的 Go 工具链。
+
+```sh
+make build
+./build/trojan web --host 127.0.0.1 --port 8080
+```
+
+`make build` 使用锁文件安装前端依赖，运行 Vite 构建，将 `frontend/dist` 同步至 `web/templates`，再执行 `go build -tags webui`。产出的单个 Go 可执行文件包含全部前端资源，部署时不需要 Node 或前端源码。访问 `/` 即为原版管理界面。
+
+所有运行时依赖随构建产物提供，前端不再从公共 CDN 加载 Vue、Element Plus 等脚本。构建产物、node_modules、web/templates 和 build 目录不纳入版本控制。修改前端后需重新 `make build`。
+
+`build.sh` 的原发布编译步骤也先构建前端，并使用 `webui` 标签。该脚本含有发布操作，单纯本地构建请使用 Makefile。
+
+## 前后端分离部署
+
+后端可完全不安装 Node、不生成前端文件：
+
+```sh
+make backend
+TROJAN_WEB_API_ONLY=1 ./build/trojan-api web --host 127.0.0.1 --port 8080
+```
+
+前端独立构建：
+
+```sh
+cd frontend
+npm ci --ignore-scripts
+npm run build
+```
+
+将 `frontend/dist/` 的内容发布到 Nginx、静态站点或其他 Web 服务器。默认接口地址为同源 `/api`，推荐由前端 Web 服务器反向代理到 Go 后端；示例见 `deploy/nginx.conf.example`，包含 WebSocket 升级配置。域名和 TLS 证书按实际环境配置。
+
+Go 后端同时支持 `/api/auth/...`、`/api/trojan/...`、`/api/common/...` 和原有无 `/api` 前缀的接口。`TROJAN_WEB_API_ONLY=1` 关闭静态界面路由，不改变接口鉴权。
+
+### 前后端使用不同域名
+
+构建前端时指定真实接口地址：
+
+```sh
+VITE_API_BASE_URL=https://api.example.com/api npm run build
+```
+
+后端显式允许前端来源：
+
+```sh
+TROJAN_WEB_API_ONLY=1 \
+TROJAN_WEB_ORIGINS=https://panel.example.com \
+./build/trojan-api web --host 127.0.0.1 --port 8080
+```
+
+多个可信来源用逗号分隔，必须包含协议、主机和实际端口，不支持 `*`。来源校验同样适用于规则写入和 WebSocket。前端沿用上游的 JWT 保存方式，跨域接口使用 Authorization Bearer，不依赖第三方 Cookie。未配置来源白名单时，默认只允许同源浏览器请求。
+
+接口基础地址由统一模块处理，覆盖登录、普通 API、路由配置、日志 WebSocket、导入、导出和订阅链接。若日志 WebSocket 使用独立域名，可设置 `VITE_WS_BASE_URL=wss://logs.example.com/api`。
+
+## 本地分离开发
+
+后端先按 `docs/user-routing.md` 中的本地运行方式启动，再运行：
+
+```sh
+cd frontend
+VITE_DEV_PROXY_TARGET=http://127.0.0.1:8080 npm run dev
+```
+
+访问 `http://127.0.0.1:5173`。后端需设置 `TROJAN_WEB_ORIGINS=http://127.0.0.1:5173`，以允许浏览器 Origin 经开发代理转发。Vite 只监听本机，不会自动打开外部地址。
+
+配置示例见 `frontend/.env.example`。`VITE_*` 变量属于公开的构建配置，不能放数据库密码、JWT 密钥或其他服务端凭据。数据库地址及账号仍只放在后端配置中。
+
+## 检查
+
+```sh
+go test -race ./...
+npm --prefix frontend test
+npm --prefix frontend run build:embedded
+go test -tags webui ./...
+```
+
+默认 `go build` 是纯后端；只有 `webui` 标签会嵌入生成的静态文件。旧 `/routing` 地址在捆绑模式中跳转到 `/#/user/routing`。

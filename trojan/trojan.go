@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
-	"runtime"
 	"strconv"
 	"strings"
 	"trojan/core"
@@ -15,14 +15,7 @@ import (
 // ControlMenu Trojan控制菜单
 func ControlMenu() {
 	fmt.Println()
-	tType := Type()
-	if tType == "trojan" {
-		tType = "trojan-go"
-	} else {
-		tType = "trojan"
-	}
-	menu := []string{"启动trojan", "停止trojan", "重启trojan", "查看trojan状态", "查看trojan日志", "修改trojan端口"}
-	menu = append(menu, "切换为"+tType)
+	menu := []string{"启动trojan-go", "停止trojan-go", "重启trojan-go", "查看trojan-go状态", "查看trojan-go日志", "修改trojan-go端口"}
 	switch util.LoopInput("请选择: ", menu, true) {
 	case 1:
 		Start()
@@ -40,10 +33,6 @@ func ControlMenu() {
 		<-c
 	case 6:
 		ChangePort()
-	case 7:
-		if err := SwitchType(tType); err != nil {
-			fmt.Println(err)
-		}
 	}
 }
 
@@ -104,47 +93,25 @@ func ChangePort() {
 	}
 }
 
-// Version Trojan版本
+// Version 查询当前管理的 trojan-go 内核版本。
 func Version() string {
-	flag := "-v"
-	if Type() == "trojan-go" {
-		flag = "-version"
+	output, err := exec.Command(core.CoreBinaryPath(), "-version").Output()
+	if err != nil {
+		return ""
 	}
-	result := strings.TrimSpace(util.ExecCommandWithResult("/usr/bin/trojan/trojan " + flag))
-	if len(result) == 0 {
+	result := strings.TrimSpace(string(output))
+	if result == "" {
 		return ""
 	}
 	firstLine := strings.Split(result, "\n")[0]
-	tempSlice := strings.Split(firstLine, " ")
-	return tempSlice[len(tempSlice)-1]
+	fields := strings.Fields(firstLine)
+	return fields[len(fields)-1]
 }
 
-// SwitchType 切换Trojan类型
-func SwitchType(tType string) error {
-	ARCH := runtime.GOARCH
-	if ARCH != "amd64" && ARCH != "arm64" {
-		return errors.New("not support " + ARCH + " machine")
-	}
-	if tType == "trojan" && ARCH != "amd64" {
-		return errors.New("trojan not support " + ARCH + " machine")
-	}
-	if err := core.SetValue("trojanType", tType); err != nil {
-		return err
-	}
-	InstallTrojan("")
-	return nil
+// SwitchType 保留旧调用入口，但禁止切换或重新安装其他内核。
+func SwitchType(_ string) error {
+	return errors.New("内核固定为 trojan-go，不支持切换类型")
 }
 
-// Type Trojan类型
-func Type() string {
-	tType, _ := core.GetValue("trojanType")
-	if tType == "" {
-		if strings.Contains(Status(false), "trojan-go") {
-			tType = "trojan-go"
-		} else {
-			tType = "trojan"
-		}
-		_ = core.SetValue("trojanType", tType)
-	}
-	return tType
-}
+// Type 始终使用 trojan-go，忽略历史保存的其他内核类型。
+func Type() string { return "trojan-go" }

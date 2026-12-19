@@ -1,9 +1,13 @@
 package web
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"github.com/appleboy/gin-jwt/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/syndtr/goleveldb/leveldb"
+	"sync"
 	"time"
 	"trojan/core"
 	"trojan/util"
@@ -20,7 +24,12 @@ var (
 type Login struct {
 	Username string `form:"username" json:"username" binding:"required"`
 	Password string `form:"password" json:"password" binding:"required"`
+	// PasswordFormat 为 plain 时在服务端转换，默认保持旧前端提交哈希的行为。
+	PasswordFormat string `form:"password_format" json:"password_format"`
 }
+
+// adminSetupMu 防止首次管理员注册在同一进程中并发覆盖。
+var adminSetupMu sync.Mutex
 
 func getSecretKey() string {
 	sk, _ := core.GetValue("secretKey")
@@ -63,6 +72,13 @@ func jwtInit(timeout int) {
 			}
 			userID := loginVals.Username
 			pass := loginVals.Password
+			// 独立设置页通过 HTTPS 提交密码，使用标准库转换成现有认证格式。
+			if loginVals.PasswordFormat == "plain" {
+				hash := sha256.Sum224([]byte(pass))
+				pass = fmt.Sprintf("%x", hash)
+			} else if loginVals.PasswordFormat != "" && loginVals.PasswordFormat != "hash" {
+				return nil, jwt.ErrFailedAuthentication
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -120,7 +136,44 @@ func updateUser(c *gin.Context) {
 // RequestUsername 获取请求接口的用户名
 func RequestUsername(c *gin.Context) string {
 	claims := jwt.ExtractClaims(c)
-	return claims[identityKey].(string)
+	username, _ := claims[identityKey].(string)
+	return username
+}
+
+// requireAdmin 限制原有管理接口，避免普通用户间接改动他人的账号或运行配置。
+func requireAdmin(c *gin.Context) {
+	if RequestUsername(c) != "admin" {
+		c.AbortWithStatusJSON(403, gin.H{"code": 403, "message": "仅管理员可以执行此操作"})
+	}
+}
+
+// registerAdmin 仅允许首次安装时创建管理员，禁止匿名重置既有管理员密码。
+func registerAdmin(c *gin.Context) {
+	registerAdminWithStore(c, core.GetValue, core.SetValue)
+}
+
+// registerAdminWithStore 串行执行首次注册，存储依赖可替换以验证匿名覆盖防护。
+func registerAdminWithStore(c *gin.Context, get func(string) (string, error), set func(string, string) error) {
+	adminSetupMu.Lock()
+	defer adminSetupMu.Unlock()
+	password, err := get("admin_pass")
+	if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
+		c.JSON(503, gin.H{"message": "无法读取管理员状态"})
+		return
+	}
+	if password != "" || c.DefaultPostForm("username", "admin") != "admin" {
+		c.JSON(403, gin.H{"message": "管理员已配置，请登录后修改"})
+		return
+	}
+	if c.PostForm("password") == "" {
+		c.JSON(400, gin.H{"message": "管理员密码不能为空"})
+		return
+	}
+	if err := set("admin_pass", c.PostForm("password")); err != nil {
+		c.JSON(503, gin.H{"message": "保存管理员密码失败"})
+		return
+	}
+	c.JSON(200, controller.ResponseBody{Msg: "success"})
 }
 
 // Auth 权限router
@@ -128,11 +181,6 @@ func Auth(r *gin.Engine, timeout int) *jwt.GinJWTMiddleware {
 	jwtInit(timeout)
 
 	newInstall := gin.H{"code": 201, "message": "No administrator account found inside the database", "data": nil}
-	r.NoRoute(authMiddleware.MiddlewareFunc(), func(c *gin.Context) {
-		claims := jwt.ExtractClaims(c)
-		fmt.Printf("NoRoute claims: %#v\n", claims)
-		c.JSON(404, gin.H{"code": 404, "message": "Page not found"})
-	})
 	r.GET("/auth/check", func(c *gin.Context) {
 		result, _ := core.GetValue("admin_pass")
 		if result == "" {
@@ -152,7 +200,7 @@ func Auth(r *gin.Engine, timeout int) *jwt.GinJWTMiddleware {
 		}
 	})
 	r.POST("/auth/login", authMiddleware.LoginHandler)
-	r.POST("/auth/register", updateUser)
+	r.POST("/auth/register", registerAdmin)
 	authO := r.Group("/auth")
 	authO.Use(authMiddleware.MiddlewareFunc())
 	{
@@ -170,7 +218,7 @@ func Auth(r *gin.Engine, timeout int) *jwt.GinJWTMiddleware {
 				})
 			}
 		})
-		authO.POST("/reset_pass", updateUser)
+		authO.POST("/reset_pass", requireAdmin, updateUser)
 		authO.POST("/logout", authMiddleware.LogoutHandler)
 		authO.POST("/refresh_token", authMiddleware.RefreshHandler)
 	}
