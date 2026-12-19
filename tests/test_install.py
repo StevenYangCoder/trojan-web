@@ -26,7 +26,7 @@ class InstallerTest(unittest.TestCase):
         self.work.mkdir()
         self.tools.mkdir()
         self.state = self.base / 'services.json'
-        self.state.write_text(json.dumps({'trojan': {'active': True, 'enabled': True}, 'trojan-web': {'active': True, 'enabled': True}}))
+        self.state.write_text(json.dumps({'trojan': {'active': True, 'enabled': True}, 'trojan-web': {'active': True, 'enabled': True}, 'trojan-fallback': {'active': True, 'enabled': True}}))
         systemctl = self.tools / 'systemctl'
         systemctl.write_text('''#!/usr/bin/env python3
 import json,os,pathlib,sys
@@ -52,6 +52,7 @@ p.write_text(json.dumps(data))
             'etc/trojan-web/install-state.json': b'{"bind":"127.0.0.1","port":"8080","mode":"bundled"}\n',
             'etc/systemd/system/trojan-web.service': b'old-web-service\n',
             'etc/systemd/system/trojan.service': b'old-core-service\n',
+            'etc/systemd/system/trojan-fallback.service': b'old-fallback-service\n',
             'var/lib/trojan-manager/state': b'keep-admin-and-jwt',
         }
 
@@ -64,6 +65,7 @@ CORE_VERSION=v0.1.0-user-routing.1
 WEB_BIND=127.0.0.1
 WEB_PORT=8080
 WEB_MODE=bundled
+FALLBACK_PORT=18080
 CANDIDATE_CONFIG="$TASK_TEMP/config.json"
 '''
         result = subprocess.run(['bash', '-c', prelude + script], env=self.env, text=True, capture_output=True)
@@ -121,7 +123,7 @@ apply_install
         self.assertTrue(list((self.root / 'var/backups/trojan-web').glob('*/failed/MANAGER_BIN')))
 
     def test_first_install_registers_services_and_initial_admin_data(self):
-        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web')}))
+        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web', 'trojan-fallback')}))
         self.candidates()
         data = self.work / 'initial-data'
         data.mkdir()
@@ -137,7 +139,7 @@ apply_install
         self.assertEqual(json.loads((self.root / 'etc/trojan-web/install-state.json').read_text())['web_version'], 'v0.1.0-user-routing.2')
 
     def test_failed_first_install_quarantines_new_state(self):
-        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web')}))
+        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web', 'trojan-fallback')}))
         self.candidates()
         (self.work / 'initial-data').mkdir()
         (self.work / 'initial-data/admin').write_bytes(b'new-admin')
@@ -154,7 +156,7 @@ apply_install
     def test_no_start_update_preserves_stopped_services(self):
         self.old_install()
         self.candidates()
-        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web')}))
+        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web', 'trojan-fallback')}))
         self.run_shell("ACTION=update\nNO_START=1\ntrap cleanup EXIT\napply_install\n")
         self.assertTrue(all(not v['active'] and not v['enabled'] for v in json.loads(self.state.read_text()).values()))
 
@@ -204,6 +206,27 @@ download_verified StevenYangCoder/trojan-web v0.1.0-user-routing.2 package.tar.g
         ]))
         result = self.run_shell('download() { cp "$TASK_TEMP/metadata" "$2"; }\nresolve_version StevenYangCoder/trojan-web "" package\n')
         self.assertEqual(result.stdout.strip(), 'v0.1.0-user-routing.2')
+
+    def test_interactive_configuration_uses_private_fallback_and_escapes_password(self):
+        self.env['TEST_PASSWORD'] = "special'\"!$汉字"
+        self.run_shell('''prompt() {
+case "$1" in
+certificate) printf -v "$1" '%s' /etc/example.crt ;;
+private_key) printf -v "$1" '%s' /etc/example.key ;;
+domain) printf -v "$1" '%s' example.com ;;
+core_port) printf -v "$1" '%s' 443 ;;
+db_host) printf -v "$1" '%s' 127.0.0.1 ;;
+db_port) printf -v "$1" '%s' 3306 ;;
+db_name|db_user) printf -v "$1" '%s' trojan ;;
+db_password) printf -v "$1" '%s' "$TEST_PASSWORD" ;;
+esac
+}
+prepare_config
+''')
+        config = json.loads((self.work / 'config.json').read_text())
+        self.assertEqual(config['remote_addr'], '127.0.0.1')
+        self.assertEqual(config['remote_port'], 18080)
+        self.assertEqual(config['mysql']['password'], self.env['TEST_PASSWORD'])
 
     def test_update_rejects_config_overwrite(self):
         self.old_install()

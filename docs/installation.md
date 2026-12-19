@@ -16,7 +16,9 @@ curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/inst
 - 已存在的 MySQL 数据库地址、库名和账号密码。脚本不安装数据库，也不删除、重建数据库；首次初始化仅在需要时创建 `users` 表。
 - 管理员 `admin` 的密码，至少 12 字节，不回显、不进入命令行参数或安装日志。
 
-脚本先下载并校验管理端、二开内核和安装脚本的 SHA-256，再校验证书、MySQL 连接和内核的 `user_routing=1` 能力。全部通过后注册 `trojan.service` 和 `trojan-web.service` 并启动。
+脚本先下载并校验管理端、二开内核和安装脚本的 SHA-256，再校验证书、MySQL 连接和内核的 `user_routing=1` 能力。全部通过后注册 `trojan-fallback.service`、`trojan.service` 和 `trojan-web.service` 并启动。
+
+脚本同时启动仅监听 `127.0.0.1:18080` 的固定 HTTP 回落页面，确保全新服务器不依赖已有 Nginx；它只返回静态欢迎页，不提供管理接口。首次交互生成的代理配置会使用此回落目标。导入配置时沿用原 `remote_addr` / `remote_port`，需确保该目标可连接；如果目标是本机，可改为内置的 `127.0.0.1:18080`。
 
 默认管理页面监听 `http://127.0.0.1:8080`，推荐使用已有 Nginx 提供 HTTPS 入口，代理配置见 `deploy/nginx.conf.example`。也可使用 SSH 转发查看：
 
@@ -63,10 +65,14 @@ sudo bash /tmp/trojan-web-install.sh install \
 
 ```sh
 # 固定管理端和内核的发行版本
-sudo bash install.sh update --version v0.1.0-user-routing.2 --core-version v0.1.0-user-routing.1
+sudo bash install.sh update --version v0.1.0-user-routing.3 --core-version v0.1.0-user-routing.1
 
 # 独立前端部署时安装纯 API 后端
 sudo bash install.sh --mode api --config /root/server.json --admin-password-file /root/trojan-admin-password --non-interactive
+
+# 首次安装若 18080 已被占用，可指定本机回落端口
+# 使用导入配置时需同步确认 remote_addr / remote_port
+sudo bash install.sh install --fallback-port 18081
 
 # 指定监听 IP 和端口；必须与现有反向代理配置一致
 sudo bash install.sh update --bind 127.0.0.1 --port 8081
@@ -100,8 +106,8 @@ sudo bash install.sh update --no-start
 备份目录权限为 `700`，包含数据库连接配置等私有数据；脚本不会自动删除备份。更新期间使用独占锁防止同时替换程序。
 
 ```sh
-systemctl status trojan trojan-web
-journalctl -u trojan -u trojan-web -n 100 --no-pager
+systemctl status trojan-fallback trojan trojan-web
+journalctl -u trojan-fallback -u trojan -u trojan-web -n 100 --no-pager
 ```
 
 手动初始化命令 `trojan init --check` 只验证证书和数据库连接，不写入管理员或表。`trojan init --admin-password-stdin` 用于安装时初始化，不覆盖已有管理员。

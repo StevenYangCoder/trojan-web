@@ -12,6 +12,8 @@ WAS_WEB_ACTIVE=0
 WAS_CORE_ACTIVE=0
 WAS_WEB_ENABLED=0
 WAS_CORE_ENABLED=0
+WAS_FALLBACK_ACTIVE=0
+WAS_FALLBACK_ENABLED=0
 ACTION=auto
 WEB_VERSION=''
 CORE_VERSION=''
@@ -20,6 +22,7 @@ PASSWORD_FILE=''
 WEB_BIND=''
 WEB_PORT=''
 WEB_MODE=''
+FALLBACK_PORT=''
 NON_INTERACTIVE=0
 NO_START=0
 
@@ -37,6 +40,7 @@ set_paths() {
     BACKUP_ROOT="$prefix/var/backups/trojan-web"
     WEB_UNIT="$prefix/etc/systemd/system/trojan-web.service"
     CORE_UNIT="$prefix/etc/systemd/system/trojan.service"
+    FALLBACK_UNIT="$prefix/etc/systemd/system/trojan-fallback.service"
 }
 
 # usage 展示一条命令安装和重复执行更新的用法。
@@ -50,6 +54,7 @@ usage() {
   --admin-password-file FILE    首次管理员密码文件，必须仅当前用户可读
   --bind IP                     Web 监听 IP，首次默认 127.0.0.1
   --port PORT                   Web 端口，首次默认 8080
+  --fallback-port PORT          本机固定回落页面端口，首次默认 18080
   --mode bundled|api            内嵌前端或纯后端，默认 bundled
   --non-interactive             禁止提示，首次安装必须提供配置和管理员密码文件
   --no-start                    安装文件及服务但不启动，已有服务会恢复原启用状态
@@ -68,12 +73,12 @@ parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             install|update|check) [[ "$ACTION" == auto ]] || die '只能指定一个操作'; ACTION="$1"; shift ;;
-            --version|--core-version|--config|--admin-password-file|--bind|--port|--mode)
+            --version|--core-version|--config|--admin-password-file|--bind|--port|--mode|--fallback-port)
                 [[ $# -ge 2 && -n "$2" ]] || die "$1 缺少值"
                 case "$1" in
                     --version) WEB_VERSION="$2" ;; --core-version) CORE_VERSION="$2" ;;
                     --config) CONFIG_SOURCE="$2" ;; --admin-password-file) PASSWORD_FILE="$2" ;;
-                    --bind) WEB_BIND="$2" ;; --port) WEB_PORT="$2" ;; --mode) WEB_MODE="$2" ;;
+                    --bind) WEB_BIND="$2" ;; --port) WEB_PORT="$2" ;; --mode) WEB_MODE="$2" ;; --fallback-port) FALLBACK_PORT="$2" ;;
                 esac
                 shift 2 ;;
             --non-interactive) NON_INTERACTIVE=1; shift ;;
@@ -183,11 +188,13 @@ load_settings() {
     [[ -n "$WEB_BIND" ]] || WEB_BIND="$(read_setting bind 127.0.0.1)"
     [[ -n "$WEB_PORT" ]] || WEB_PORT="$(read_setting port 8080)"
     [[ -n "$WEB_MODE" ]] || WEB_MODE="$(read_setting mode bundled)"
+    [[ -n "$FALLBACK_PORT" ]] || FALLBACK_PORT="$(read_setting fallback_port 18080)"
     [[ "$WEB_MODE" == bundled || "$WEB_MODE" == api ]] || die '--mode 只能为 bundled 或 api'
-    python3 - "$WEB_BIND" "$WEB_PORT" <<'PY'
+    python3 - "$WEB_BIND" "$WEB_PORT" "$FALLBACK_PORT" <<'PY'
 import ipaddress,sys
 ipaddress.ip_address(sys.argv[1])
-if not sys.argv[2].isdigit() or not 1<=int(sys.argv[2])<=65535:raise SystemExit('Web 端口应为 1–65535')
+if any(not value.isdigit() or not 1<=int(value)<=65535 for value in sys.argv[2:]):raise SystemExit('端口应为 1–65535')
+if sys.argv[2]==sys.argv[3]:raise SystemExit('管理端口和回落端口不能相同')
 PY
 }
 
@@ -226,8 +233,8 @@ prepare_config() {
         prompt db_name '已创建的 MySQL 数据库' trojan
         prompt db_user 'MySQL 用户名' trojan
         prompt db_password 'MySQL 密码' '' 1
-        printf '%s\0' "$certificate" "$private_key" "$domain" "$core_port" "$db_host" "$db_port" "$db_name" "$db_user" "$db_password" | \
-            python3 -c 'import json,sys; v=sys.stdin.buffer.read().decode().split("\0"); config={"run_type":"server","local_addr":"0.0.0.0","local_port":int(v[3]),"remote_addr":"127.0.0.1","remote_port":80,"password":[],"log_level":1,"ssl":{"cert":v[0],"key":v[1],"sni":v[2]},"mysql":{"enabled":True,"server_addr":v[4],"server_port":int(v[5]),"database":v[6],"username":v[7],"password":v[8]}}; open(sys.argv[1],"w").write(json.dumps(config,ensure_ascii=False,indent=2)+"\n")' "$CANDIDATE_CONFIG"
+        printf '%s\0' "$certificate" "$private_key" "$domain" "$core_port" "$db_host" "$db_port" "$db_name" "$db_user" "$db_password" "$FALLBACK_PORT" | \
+            python3 -c 'import json,sys; v=sys.stdin.buffer.read().decode().split("\0"); config={"run_type":"server","local_addr":"0.0.0.0","local_port":int(v[3]),"remote_addr":"127.0.0.1","remote_port":int(v[9]),"password":[],"log_level":1,"ssl":{"cert":v[0],"key":v[1],"sni":v[2]},"mysql":{"enabled":True,"server_addr":v[4],"server_port":int(v[5]),"database":v[6],"username":v[7],"password":v[8]}}; open(sys.argv[1],"w").write(json.dumps(config,ensure_ascii=False,indent=2)+"\n")' "$CANDIDATE_CONFIG"
         unset db_password
     fi
     chmod 600 "$CANDIDATE_CONFIG"
@@ -263,7 +270,7 @@ backup_files() {
     mkdir -p "$BACKUP_ROOT"
     BACKUP="$(mktemp -d "$BACKUP_ROOT/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")"
     local variable path
-    for variable in MANAGER_BIN CORE_BIN INSTALLER_FILE CONFIG_FILE ENV_FILE STATE_FILE WEB_UNIT CORE_UNIT; do
+    for variable in MANAGER_BIN CORE_BIN INSTALLER_FILE CONFIG_FILE ENV_FILE STATE_FILE WEB_UNIT CORE_UNIT FALLBACK_UNIT; do
         path="${!variable}"
         if [[ -e "$path" || -L "$path" ]]; then cp -a "$path" "$BACKUP/$variable"; fi
     done
@@ -273,6 +280,8 @@ backup_files() {
 
 # restore_services 恢复失败前服务的启用和运行状态，不启动原本停止的服务。
 restore_services() {
+    if [[ "$WAS_FALLBACK_ENABLED" == 1 ]]; then systemctl enable trojan-fallback >/dev/null 2>&1; else systemctl disable trojan-fallback >/dev/null 2>&1; fi
+    if [[ "$WAS_FALLBACK_ACTIVE" == 1 ]]; then systemctl start trojan-fallback; fi
     if [[ "$WAS_CORE_ENABLED" == 1 ]]; then systemctl enable trojan >/dev/null 2>&1; else systemctl disable trojan >/dev/null 2>&1; fi
     if [[ "$WAS_WEB_ENABLED" == 1 ]]; then systemctl enable trojan-web >/dev/null 2>&1; else systemctl disable trojan-web >/dev/null 2>&1; fi
     if [[ "$WAS_CORE_ACTIVE" == 1 ]]; then systemctl start trojan; fi
@@ -282,10 +291,10 @@ restore_services() {
 # rollback 将失败的新文件隔离到备份目录，并恢复更新前的完整状态。
 rollback() {
     echo "安装或健康检查失败，正在恢复：$BACKUP" >&2
-    systemctl stop trojan-web trojan >/dev/null 2>&1 || true
+    systemctl stop trojan-web trojan trojan-fallback >/dev/null 2>&1 || true
     mkdir -p "$BACKUP/failed"
     local variable path
-    for variable in MANAGER_BIN CORE_BIN INSTALLER_FILE CONFIG_FILE ENV_FILE STATE_FILE WEB_UNIT CORE_UNIT; do
+    for variable in MANAGER_BIN CORE_BIN INSTALLER_FILE CONFIG_FILE ENV_FILE STATE_FILE WEB_UNIT CORE_UNIT FALLBACK_UNIT; do
         path="${!variable}"
         if [[ -e "$path" || -L "$path" ]]; then mv "$path" "$BACKUP/failed/$variable"; fi
         if [[ -e "$BACKUP/$variable" || -L "$BACKUP/$variable" ]]; then
@@ -311,7 +320,7 @@ cleanup() {
     exit "$status"
 }
 
-# write_services 为两个服务固定配置路径，不引入上游安装脚本。
+# write_services 为回落、代理和管理服务固定配置路径，不引入上游安装脚本。
 write_services() {
     local api_only=0
     [[ "$WEB_MODE" != api ]] || api_only=1
@@ -324,11 +333,26 @@ lines=path.read_text().splitlines() if path.exists() else []
 kept=[line for line in lines if line.split('=',1)[0].strip() not in managed]
 path.write_text('\n'.join(kept+[f'{key}={value}' for key,value in managed.items()])+'\n')
 PYENV
+    cat > "$FALLBACK_UNIT" <<UNIT
+[Unit]
+Description=Local Trojan HTTP fallback page
+After=network-online.target
+[Service]
+Type=notify
+TimeoutStartSec=15s
+NotifyAccess=main
+ExecStart=$MANAGER_BIN fallback --host 127.0.0.1 --port $FALLBACK_PORT
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
     cat > "$CORE_UNIT" <<UNIT
 [Unit]
 Description=Custom Trojan-Go proxy
-After=network-online.target
-Wants=network-online.target
+After=network-online.target trojan-fallback.service
+Wants=network-online.target trojan-fallback.service
 [Service]
 Type=simple
 EnvironmentFile=$ENV_FILE
@@ -356,7 +380,7 @@ UMask=0077
 WantedBy=multi-user.target
 UNIT
     chmod 600 "$ENV_FILE"
-    chmod 644 "$CORE_UNIT" "$WEB_UNIT"
+    chmod 644 "$CORE_UNIT" "$WEB_UNIT" "$FALLBACK_UNIT"
 }
 
 # health_check 同时检查内核监听和带鉴权管理服务，失败会触发回滚。
@@ -367,9 +391,9 @@ health_check() {
     [[ "$host" != :: ]] || host=::1
     [[ "$host" != *:* ]] || host="[$host]"
     for attempt in {1..20}; do
-        if systemctl is-active --quiet trojan && systemctl is-active --quiet trojan-web && \
+        if systemctl is-active --quiet trojan-fallback && systemctl is-active --quiet trojan && systemctl is-active --quiet trojan-web && \
             curl --noproxy '*' --fail --silent --max-time 2 "http://$host:$WEB_PORT/api/auth/check" >/dev/null && \
-            python3 - "$CONFIG_FILE" <<'PY'
+            python3 - "$CONFIG_FILE" 2>/dev/null <<'PY'
 import json,socket,sys
 c=json.load(open(sys.argv[1])); host=c.get('local_addr','0.0.0.0')
 if host=='0.0.0.0':host='127.0.0.1'
@@ -389,9 +413,12 @@ apply_install() {
     systemctl is-active --quiet trojan 2>/dev/null && WAS_CORE_ACTIVE=1 || true
     systemctl is-enabled --quiet trojan-web 2>/dev/null && WAS_WEB_ENABLED=1 || true
     systemctl is-enabled --quiet trojan 2>/dev/null && WAS_CORE_ENABLED=1 || true
+    systemctl is-active --quiet trojan-fallback 2>/dev/null && WAS_FALLBACK_ACTIVE=1 || true
+    systemctl is-enabled --quiet trojan-fallback 2>/dev/null && WAS_FALLBACK_ENABLED=1 || true
     SERVICES_STOPPED=1
     if [[ "$WAS_WEB_ACTIVE" == 1 || -f "$WEB_UNIT" ]]; then systemctl stop trojan-web; fi
     if [[ "$WAS_CORE_ACTIVE" == 1 || -f "$CORE_UNIT" ]]; then systemctl stop trojan; fi
+    if [[ "$WAS_FALLBACK_ACTIVE" == 1 || -f "$FALLBACK_UNIT" ]]; then systemctl stop trojan-fallback; fi
     backup_files
     mkdir -p "$(dirname "$MANAGER_BIN")" "$(dirname "$CORE_BIN")" "$(dirname "$CONFIG_FILE")" "$STATE_DIR" "$(dirname "$WEB_UNIT")" "$(dirname "$DATA_DIR")" "$(dirname "$INSTALLER_FILE")"
     install -m 755 "$TASK_TEMP/manager" "$MANAGER_BIN.next.$$"
@@ -407,7 +434,8 @@ apply_install() {
     write_services
     systemctl daemon-reload
     if [[ "$NO_START" == 0 ]]; then
-        systemctl enable trojan trojan-web
+        systemctl enable trojan-fallback trojan trojan-web
+        systemctl start trojan-fallback
         systemctl start trojan
         systemctl start trojan-web
         health_check
@@ -416,10 +444,10 @@ apply_install() {
         restore_services
         if [[ "$WAS_WEB_ACTIVE" == 1 && "$WAS_CORE_ACTIVE" == 1 ]]; then health_check; fi
     fi
-    python3 - "$STATE_FILE" "$WEB_VERSION" "$CORE_VERSION" "$WEB_BIND" "$WEB_PORT" "$WEB_MODE" <<'PY'
+    python3 - "$STATE_FILE" "$WEB_VERSION" "$CORE_VERSION" "$WEB_BIND" "$WEB_PORT" "$WEB_MODE" "$FALLBACK_PORT" <<'PY'
 import json,os,pathlib,sys
 path=pathlib.Path(sys.argv[1]);temp=path.with_suffix('.next')
-temp.write_text(json.dumps(dict(zip(('web_version','core_version','bind','port','mode'),sys.argv[2:])),indent=2)+'\n');os.replace(temp,path)
+temp.write_text(json.dumps(dict(zip(('web_version','core_version','bind','port','mode','fallback_port'),sys.argv[2:])),indent=2)+'\n');os.replace(temp,path)
 PY
     TRANSACTION=0
     SERVICES_STOPPED=0

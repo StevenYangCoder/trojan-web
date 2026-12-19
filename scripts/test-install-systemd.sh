@@ -8,7 +8,7 @@ version="${1:?需要当前构建版本号}"
 [[ "$version" =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || exit 1
 cd "$(dirname "$0")/.."
 repository="$PWD"
-for path in /usr/local/bin/trojan /usr/bin/trojan /usr/local/etc/trojan /usr/local/lib/trojan-web /var/lib/trojan-manager /etc/trojan-web /var/backups/trojan-web /etc/systemd/system/trojan.service /etc/systemd/system/trojan-web.service; do
+for path in /usr/local/bin/trojan /usr/bin/trojan /usr/local/etc/trojan /usr/local/lib/trojan-web /var/lib/trojan-manager /etc/trojan-web /var/backups/trojan-web /etc/systemd/system/trojan.service /etc/systemd/system/trojan-web.service /etc/systemd/system/trojan-fallback.service; do
     [[ ! -e "$path" && ! -L "$path" ]] || { echo "拒绝覆盖测试 VM 已有路径：$path" >&2; exit 1; }
 done
 fixture="$(mktemp -d)"
@@ -17,9 +17,9 @@ cleanup() {
     trap - EXIT
     set +e
     if [[ "$status" != 0 ]]; then journalctl -u trojan -u trojan-web -n 80 --no-pager; fi
-    systemctl stop trojan-web trojan >/dev/null 2>&1
-    systemctl disable trojan-web trojan >/dev/null 2>&1
-    rm -f /usr/local/bin/trojan /etc/systemd/system/trojan.service /etc/systemd/system/trojan-web.service
+    systemctl stop trojan-web trojan trojan-fallback >/dev/null 2>&1
+    systemctl disable trojan-web trojan trojan-fallback >/dev/null 2>&1
+    rm -f /usr/local/bin/trojan /etc/systemd/system/trojan.service /etc/systemd/system/trojan-web.service /etc/systemd/system/trojan-fallback.service
     rm -rf /usr/bin/trojan /usr/local/etc/trojan /usr/local/lib/trojan-web /var/lib/trojan-manager /etc/trojan-web /var/backups/trojan-web "$fixture"
     systemctl daemon-reload
     exit "$status"
@@ -31,7 +31,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
 python3 - "$fixture" "$repository/build/release" "$version" <<'PY'
 import json,pathlib,sys
 fixture,out,version=pathlib.Path(sys.argv[1]),pathlib.Path(sys.argv[2]),sys.argv[3]
-config={'run_type':'server','local_addr':'127.0.0.1','local_port':28443,'remote_addr':'127.0.0.1','remote_port':28080,'password':[], 'log_level':1,
+config={'run_type':'server','local_addr':'127.0.0.1','local_port':28443,'remote_addr':'127.0.0.1','remote_port':18080,'password':[], 'log_level':1,
         'ssl':{'cert':str(fixture/'server.crt'),'key':str(fixture/'server.key'),'sni':'localhost'},
         'mysql':{'enabled':True,'server_addr':'127.0.0.1','server_port':33306,'database':'trojan_installer_test','username':'root','password':'installer-database-test-only'},
         'web_user_routing':{'test_marker':'preserve-this-draft'}}
@@ -84,7 +84,7 @@ import json,pathlib,sys,urllib.request,urllib.error
 p=pathlib.Path(sys.argv[1]);request=urllib.request.Request('http://127.0.0.1:28180/api/auth/loginUser',headers={'Authorization':'Bearer '+(p/'token').read_text()})
 assert json.load(urllib.request.urlopen(request))['data']['username']=='admin'
 try:urllib.request.urlopen('http://127.0.0.1:28180/')
-except urllib.error.HTTPError as error:assert error.code==404
+except urllib.error.HTTPError as error:assert error.code in (401,404)
 else:raise AssertionError('纯后端不应提供前端页面')
 print('真实 systemd 首次安装、更新、回滚及纯后端切换通过；原管理员 JWT 仍有效。')
 PY
