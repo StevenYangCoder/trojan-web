@@ -3,14 +3,25 @@ package cmd
 import (
 	"fmt"
 	"github.com/spf13/cobra"
+	"os"
+	"os/exec"
 )
 
-// updateWebCmd 禁止通过上游脚本覆盖本二开管理端。
+// updateWebCmd 使用安装时验证并保存的脚本更新管理端和二开内核。
 var updateWebCmd = &cobra.Command{
 	Use:   "updateWeb",
-	Short: "更新二开管理程序的说明",
+	Short: "通过一键安装脚本更新二开管理程序及内核",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return fmt.Errorf("请从 https://github.com/StevenYangCoder/trojan-web/releases 下载本二开制品并替换管理程序；禁止使用上游安装脚本")
+		const installer = "/usr/local/lib/trojan-web/install.sh"
+		if _, err := os.Stat(installer); err != nil {
+			return fmt.Errorf("尚未安装一键更新脚本，请运行仓库 install.sh；参考 https://github.com/StevenYangCoder/trojan-web/blob/dev/docs/installation.md")
+		}
+		command := exec.Command("bash", installer, "update")
+		command.Stdin, command.Stdout, command.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+		if err := command.Run(); err != nil {
+			return fmt.Errorf("一键更新失败：%w", err)
+		}
+		return nil
 	},
 }
 

@@ -24,6 +24,14 @@ trojan多用户管理部署程序
 
 ## 安装方式
 
+一键安装，再次执行自动更新：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/install.sh | sudo bash
+```
+
+首次填写现有 MySQL、TLS 证书和管理员密码；安装后可用 `sudo trojan updateWeb` 更新。默认管理地址为 `127.0.0.1:8080`。脚本参数、无人值守部署和回滚说明见 [一键安装文档](docs/installation.md)。
+
 本二开版本使用 [StevenYangCoder/trojan-go](https://github.com/StevenYangCoder/trojan-go) 内核及本仓库构建的管理端，请从各自 Releases 下载制品。原上游的一键安装脚本和 Docker 镜像不适用于本版本。
 
 - `trojan-web-linux-*.tar.gz`：含前端的一体化管理程序。

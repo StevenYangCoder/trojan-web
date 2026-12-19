@@ -3,3 +3,6 @@
 /build/
 /web/templates/
 /web/templates.building/
+
+__pycache__/
+*.py[cod]

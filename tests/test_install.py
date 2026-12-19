@@ -1,0 +1,215 @@
+"""使用临时目录和模拟 systemd 验证安装事务，不触碰宿主服务。"""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class InstallerTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='trojan-installer-')
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.root = self.base / 'root'
+        self.work = self.base / 'work'
+        self.tools = self.base / 'tools'
+        self.work.mkdir()
+        self.tools.mkdir()
+        self.state = self.base / 'services.json'
+        self.state.write_text(json.dumps({'trojan': {'active': True, 'enabled': True}, 'trojan-web': {'active': True, 'enabled': True}}))
+        systemctl = self.tools / 'systemctl'
+        systemctl.write_text('''#!/usr/bin/env python3
+import json,os,pathlib,sys
+p=pathlib.Path(os.environ['TEST_SERVICE_STATE']); data=json.loads(p.read_text())
+action=sys.argv[1]; names=[n for n in sys.argv[2:] if not n.startswith('-')]
+if action=='stop' and any(not (pathlib.Path(os.environ['TEST_ROOT'])/'etc/systemd/system'/(n+'.service')).exists() and not data[n]['active'] for n in names):sys.exit(5)
+if action in ('is-active','is-enabled'):
+    field='active' if action=='is-active' else 'enabled'
+    sys.exit(0 if all(data[n][field] for n in names) else 1)
+if action in ('start','stop','enable','disable'):
+    field='active' if action in ('start','stop') else 'enabled'
+    for n in names:data[n][field]=action in ('start','enable')
+p.write_text(json.dumps(data))
+''')
+        systemctl.chmod(0o700)
+        self.env = dict(os.environ, PATH=str(self.tools) + os.pathsep + os.environ['PATH'], TEST_SERVICE_STATE=str(self.state), TEST_ROOT=str(self.root), TEST_WORK=str(self.work), INSTALLER=str(REPO / 'install.sh'))
+        self.old = {
+            'usr/local/bin/trojan': b'old-manager',
+            'usr/bin/trojan/trojan': b'old-core',
+            'usr/local/lib/trojan-web/install.sh': b'old-installer',
+            'usr/local/etc/trojan/config.json': b'{"mysql":{"password":"keep-password"},"web_user_routing":{"keep":true}}\n',
+            'etc/trojan-web/service.env': b'TROJAN_WEB_ORIGINS=https://panel.example.com\nCUSTOM_VALUE=keep\n',
+            'etc/trojan-web/install-state.json': b'{"bind":"127.0.0.1","port":"8080","mode":"bundled"}\n',
+            'etc/systemd/system/trojan-web.service': b'old-web-service\n',
+            'etc/systemd/system/trojan.service': b'old-core-service\n',
+            'var/lib/trojan-manager/state': b'keep-admin-and-jwt',
+        }
+
+    def run_shell(self, script, success=True):
+        prelude = '''source "$INSTALLER"
+set_paths "$TEST_ROOT"
+TASK_TEMP="$TEST_WORK"
+WEB_VERSION=v0.1.0-user-routing.2
+CORE_VERSION=v0.1.0-user-routing.1
+WEB_BIND=127.0.0.1
+WEB_PORT=8080
+WEB_MODE=bundled
+CANDIDATE_CONFIG="$TASK_TEMP/config.json"
+'''
+        result = subprocess.run(['bash', '-c', prelude + script], env=self.env, text=True, capture_output=True)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stderr, "", result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def old_install(self):
+        for name, data in self.old.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def candidates(self):
+        (self.work / 'manager').write_bytes(b'new-manager')
+        (self.work / 'core').write_bytes(b'new-core')
+        (self.work / 'installer').write_bytes(b'new-installer')
+        (self.work / 'config.json').write_text('{"mysql":{"password":"initial-secret"}}\n')
+
+    def test_update_preserves_config_accounts_and_routing(self):
+        self.old_install()
+        self.candidates()
+        self.run_shell('''ACTION=update
+trap cleanup EXIT
+health_check() { return 0; }
+prepare_config
+apply_install
+''')
+        self.assertEqual((self.root / 'usr/local/bin/trojan').read_bytes(), b'new-manager')
+        self.assertEqual((self.root / 'usr/local/etc/trojan/config.json').read_bytes(), self.old['usr/local/etc/trojan/config.json'])
+        self.assertEqual((self.root / 'var/lib/trojan-manager/state').read_bytes(), b'keep-admin-and-jwt')
+        self.assertIn('TROJAN_CORE_BIN=', (self.root / 'etc/trojan-web/service.env').read_text())
+        self.assertIn('TROJAN_WEB_ORIGINS=https://panel.example.com', (self.root / 'etc/trojan-web/service.env').read_text())
+        self.assertIn('CUSTOM_VALUE=keep', (self.root / 'etc/trojan-web/service.env').read_text())
+        backups = list((self.root / 'var/backups/trojan-web').iterdir())
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(stat.S_IMODE(backups[0].stat().st_mode), 0o700)
+        self.assertEqual((backups[0] / 'CONFIG_FILE').read_bytes(), self.old['usr/local/etc/trojan/config.json'])
+
+    def test_failed_health_check_restores_entire_install(self):
+        self.old_install()
+        self.candidates()
+        result = self.run_shell('''ACTION=update
+trap cleanup EXIT
+health_check() { return 1; }
+apply_install
+''', success=False)
+        self.assertIn('正在恢复', result.stderr)
+        for name, expected in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), expected, name)
+        self.assertTrue(all(v['active'] and v['enabled'] for v in json.loads(self.state.read_text()).values()))
+        self.assertTrue(list((self.root / 'var/backups/trojan-web').glob('*/failed/MANAGER_BIN')))
+
+    def test_first_install_registers_services_and_initial_admin_data(self):
+        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web')}))
+        self.candidates()
+        data = self.work / 'initial-data'
+        data.mkdir()
+        (data / 'admin').write_bytes(b'initial-admin-hash')
+        self.run_shell('''ACTION=install
+trap cleanup EXIT
+health_check() { return 0; }
+apply_install
+''')
+        self.assertEqual((self.root / 'var/lib/trojan-manager/admin').read_bytes(), b'initial-admin-hash')
+        self.assertEqual(stat.S_IMODE((self.root / 'usr/local/etc/trojan/config.json').stat().st_mode), 0o600)
+        self.assertIn('web --host 127.0.0.1 --port 8080', (self.root / 'etc/systemd/system/trojan-web.service').read_text())
+        self.assertEqual(json.loads((self.root / 'etc/trojan-web/install-state.json').read_text())['web_version'], 'v0.1.0-user-routing.2')
+
+    def test_failed_first_install_quarantines_new_state(self):
+        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web')}))
+        self.candidates()
+        (self.work / 'initial-data').mkdir()
+        (self.work / 'initial-data/admin').write_bytes(b'new-admin')
+        self.run_shell('''ACTION=install
+trap cleanup EXIT
+health_check() { return 1; }
+apply_install
+''', success=False)
+        self.assertFalse((self.root / 'usr/local/bin/trojan').exists())
+        self.assertFalse((self.root / 'usr/local/etc/trojan/config.json').exists())
+        self.assertTrue(list((self.root / 'var/backups/trojan-web').glob('*/failed/DATA_DIR/admin')))
+        self.assertTrue(all(not v['active'] and not v['enabled'] for v in json.loads(self.state.read_text()).values()))
+
+    def test_no_start_update_preserves_stopped_services(self):
+        self.old_install()
+        self.candidates()
+        self.state.write_text(json.dumps({n: {'active': False, 'enabled': False} for n in ('trojan', 'trojan-web')}))
+        self.run_shell("ACTION=update\nNO_START=1\ntrap cleanup EXIT\napply_install\n")
+        self.assertTrue(all(not v['active'] and not v['enabled'] for v in json.loads(self.state.read_text()).values()))
+
+    def test_failure_during_replacement_restores_old_files(self):
+        self.old_install()
+        self.candidates()
+        self.run_shell("ACTION=update\ntrap cleanup EXIT\nwrite_services() { return 1; }\napply_install\n", success=False)
+        for name, expected in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), expected, name)
+
+    def test_checksum_failure_happens_before_service_changes(self):
+        self.old_install()
+        (self.work / 'manifest').write_text('0' * 64 + '  package.tar.gz\n')
+        (self.work / 'payload').write_bytes(b'tampered')
+        self.run_shell('''download() {
+case "$1" in */SHA256SUMS) cp "$TASK_TEMP/manifest" "$2" ;; *) cp "$TASK_TEMP/payload" "$2" ;; esac
+}
+download_verified StevenYangCoder/trojan-web v0.1.0-user-routing.2 package.tar.gz "$TASK_TEMP/download"
+''', success=False)
+        for name, expected in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), expected)
+        self.assertTrue(all(v['active'] for v in json.loads(self.state.read_text()).values()))
+
+    def test_symlink_archive_is_not_executed_or_extracted(self):
+        with tarfile.open(self.work / 'unsafe.tar.gz', 'w:gz') as archive:
+            member = tarfile.TarInfo('./trojan')
+            member.type = tarfile.SYMTYPE
+            member.linkname = '/etc/passwd'
+            archive.addfile(member)
+        self.run_shell('extract_binary "$TASK_TEMP/unsafe.tar.gz" tar trojan "$TASK_TEMP/manager"\n', success=False)
+        self.assertFalse((self.work / 'manager').exists())
+
+    def test_zip_selects_only_regular_core_binary(self):
+        with zipfile.ZipFile(self.work / 'safe.zip', 'w') as archive:
+            archive.writestr('trojan-go', b'core')
+            archive.writestr('../../outside', b'not extracted')
+        self.run_shell('extract_binary "$TASK_TEMP/safe.zip" zip trojan-go "$TASK_TEMP/core"\n')
+        self.assertEqual((self.work / 'core').read_bytes(), b'core')
+        self.assertFalse((self.base / 'outside').exists())
+
+    def test_latest_release_includes_prerelease_but_skips_drafts_and_missing_assets(self):
+        uploaded = lambda name: {'name': name, 'state': 'uploaded'}
+        (self.work / 'metadata').write_text(json.dumps([
+            {'tag_name': 'v9', 'draft': True, 'assets': [uploaded('package'), uploaded('SHA256SUMS')]},
+            {'tag_name': 'v8', 'assets': [uploaded('package')]},
+            {'tag_name': 'v0.1.0-user-routing.2', 'prerelease': True, 'assets': [uploaded('package'), uploaded('SHA256SUMS')]},
+        ]))
+        result = self.run_shell('download() { cp "$TASK_TEMP/metadata" "$2"; }\nresolve_version StevenYangCoder/trojan-web "" package\n')
+        self.assertEqual(result.stdout.strip(), 'v0.1.0-user-routing.2')
+
+    def test_update_rejects_config_overwrite(self):
+        self.old_install()
+        self.run_shell('CONFIG_SOURCE=/a/new/config\nprepare_config\n', success=False)
+        self.assertEqual((self.root / 'usr/local/etc/trojan/config.json').read_bytes(), self.old['usr/local/etc/trojan/config.json'])
+
+
+if __name__ == '__main__':
+    unittest.main()

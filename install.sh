@@ -1,193 +1,479 @@
-#!/bin/bash
-# Author: Jrohy
-# github: https://github.com/Jrohy/trojan
+#!/usr/bin/env bash
+# 安装和更新本仓库管理端及二开内核，下载失败或健康检查失败时保留旧版本。
+set -Eeuo pipefail
+umask 077
+WEB_REPOSITORY=StevenYangCoder/trojan-web
+CORE_REPOSITORY=StevenYangCoder/trojan-go
+TASK_TEMP=''
+BACKUP=''
+TRANSACTION=0
+SERVICES_STOPPED=0
+WAS_WEB_ACTIVE=0
+WAS_CORE_ACTIVE=0
+WAS_WEB_ENABLED=0
+WAS_CORE_ENABLED=0
+ACTION=auto
+WEB_VERSION=''
+CORE_VERSION=''
+CONFIG_SOURCE=''
+PASSWORD_FILE=''
+WEB_BIND=''
+WEB_PORT=''
+WEB_MODE=''
+NON_INTERACTIVE=0
+NO_START=0
 
-#定义操作变量, 0为否, 1为是
-help=0
-
-remove=0
-
-update=0
-
-download_url="https://github.com/Jrohy/trojan/releases/download/"
-
-version_check="https://api.github.com/repos/Jrohy/trojan/releases/latest"
-
-service_url="https://raw.githubusercontent.com/Jrohy/trojan/master/asset/trojan-web.service"
-
-[[ -e /var/lib/trojan-manager ]] && update=1
-
-#Centos 临时取消别名
-[[ -f /etc/redhat-release && -z $(echo $SHELL|grep zsh) ]] && unalias -a
-
-[[ -z $(echo $SHELL|grep zsh) ]] && shell_way="bash" || shell_way="zsh"
-
-#######color code########
-red="31m"
-green="32m"
-yellow="33m"
-blue="36m"
-fuchsia="35m"
-
-colorEcho(){
-    color=$1
-    echo -e "\033[${color}${@:2}\033[0m"
+# set_paths 为真实安装和隔离测试生成同一组路径，生产入口始终使用系统根目录。
+set_paths() {
+    local prefix="${1:-}"
+    MANAGER_BIN="$prefix/usr/local/bin/trojan"
+    CORE_BIN="$prefix/usr/bin/trojan/trojan"
+    INSTALLER_FILE="$prefix/usr/local/lib/trojan-web/install.sh"
+    CONFIG_FILE="$prefix/usr/local/etc/trojan/config.json"
+    DATA_DIR="$prefix/var/lib/trojan-manager"
+    STATE_DIR="$prefix/etc/trojan-web"
+    ENV_FILE="$STATE_DIR/service.env"
+    STATE_FILE="$STATE_DIR/install-state.json"
+    BACKUP_ROOT="$prefix/var/backups/trojan-web"
+    WEB_UNIT="$prefix/etc/systemd/system/trojan-web.service"
+    CORE_UNIT="$prefix/etc/systemd/system/trojan.service"
 }
 
-#######get params#########
-while [[ $# > 0 ]];do
-    key="$1"
-    case $key in
-        --remove)
-        remove=1
-        ;;
-        -h|--help)
-        help=1
-        ;;
-        *)
-                # unknown option
-        ;;
-    esac
-    shift # past argument or value
-done
-#############################
-
-help(){
-    echo "bash $0 [-h|--help] [--remove]"
-    echo "  -h, --help           Show help"
-    echo "      --remove         remove trojan"
-    return 0
+# usage 展示一条命令安装和重复执行更新的用法。
+usage() {
+    cat <<'HELP'
+用法：bash install.sh [install|update|check] [选项]
+不指定操作时自动安装或更新。仅支持 Linux systemd，AMD64/ARM64。
+  --version TAG                 管理端版本，默认最新可用 Release（包括预发布）
+  --core-version TAG            二开内核版本，默认最新可用 Release
+  --config FILE                 首次安装导入现有服务器 JSON，不用于覆盖更新配置
+  --admin-password-file FILE    首次管理员密码文件，必须仅当前用户可读
+  --bind IP                     Web 监听 IP，首次默认 127.0.0.1
+  --port PORT                   Web 端口，首次默认 8080
+  --mode bundled|api            内嵌前端或纯后端，默认 bundled
+  --non-interactive             禁止提示，首次安装必须提供配置和管理员密码文件
+  --no-start                    安装文件及服务但不启动，已有服务会恢复原启用状态
+  -h, --help                    查看帮助
+示例：bash install.sh
+      bash install.sh update
+      bash install.sh --config /root/server.json --admin-password-file /root/admin-password --non-interactive
+HELP
 }
 
-removeTrojan() {
-    #移除trojan
-    rm -rf /usr/bin/trojan >/dev/null 2>&1
-    rm -rf /usr/local/etc/trojan >/dev/null 2>&1
-    rm -f /etc/systemd/system/trojan.service >/dev/null 2>&1
+# die 在修改服务前提供明确错误。
+die() { echo "错误：$*" >&2; exit 1; }
 
-    #移除trojan管理程序
-    rm -f /usr/local/bin/trojan >/dev/null 2>&1
-    rm -rf /var/lib/trojan-manager >/dev/null 2>&1
-    rm -f /etc/systemd/system/trojan-web.service >/dev/null 2>&1
+# parse_args 拒绝拼写错误和缺失值，避免使用意外默认配置。
+parse_args() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            install|update|check) [[ "$ACTION" == auto ]] || die '只能指定一个操作'; ACTION="$1"; shift ;;
+            --version|--core-version|--config|--admin-password-file|--bind|--port|--mode)
+                [[ $# -ge 2 && -n "$2" ]] || die "$1 缺少值"
+                case "$1" in
+                    --version) WEB_VERSION="$2" ;; --core-version) CORE_VERSION="$2" ;;
+                    --config) CONFIG_SOURCE="$2" ;; --admin-password-file) PASSWORD_FILE="$2" ;;
+                    --bind) WEB_BIND="$2" ;; --port) WEB_PORT="$2" ;; --mode) WEB_MODE="$2" ;;
+                esac
+                shift 2 ;;
+            --non-interactive) NON_INTERACTIVE=1; shift ;;
+            --no-start) NO_START=1; shift ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "不支持的参数：$1" ;;
+        esac
+    done
+}
 
+# install_dependencies 仅在缺失依赖时使用发行版包管理器安装。
+install_dependencies() {
+    local missing=0 command_name
+    for command_name in curl python3 tar unzip sha256sum flock timeout; do
+        command -v "$command_name" >/dev/null 2>&1 || missing=1
+    done
+    [[ "$missing" == 1 ]] || return 0
+    if command -v apt-get >/dev/null 2>&1; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl python3 tar unzip coreutils util-linux
+    elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y ca-certificates curl python3 tar unzip coreutils util-linux
+    elif command -v yum >/dev/null 2>&1; then
+        yum install -y ca-certificates curl python3 tar unzip coreutils util-linux
+    else
+        die '请先安装 curl、python3、tar、unzip、coreutils 和 util-linux'
+    fi
+}
+
+# download 仅通过验证证书的 HTTPS 请求下载，HTTP 错误直接终止。
+download() {
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 300 --retry 2 "$1" -o "$2"
+}
+
+# resolve_version 从二开仓库选择有制品的非草稿发行版，支持当前预发布版本。
+resolve_version() {
+    local repository="$1" requested="$2" name="$3" metadata
+    metadata="$TASK_TEMP/${repository##*/}-release.json"
+    if [[ -n "$requested" ]]; then
+        [[ "$requested" =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || die '版本号格式无效'
+        download "https://api.github.com/repos/$repository/releases/tags/$requested" "$metadata"
+    else
+        download "https://api.github.com/repos/$repository/releases?per_page=30" "$metadata"
+    fi
+    python3 - "$metadata" "$name" <<'PY'
+import json,re,sys
+releases=json.load(open(sys.argv[1]))
+if isinstance(releases,dict):releases=[releases]
+for release in releases:
+    names={asset['name'] for asset in release.get('assets',[]) if asset.get('state')=='uploaded'}
+    tag=release.get('tag_name','')
+    if not release.get('draft') and {sys.argv[2],'SHA256SUMS'}<=names and re.fullmatch(r'v[0-9][A-Za-z0-9._-]*',tag):
+        print(tag);break
+else:raise SystemExit('未找到包含所需制品和 SHA256SUMS 的二开 Release，不会回退到上游。')
+PY
+}
+
+# download_verified 在解压和执行前验证文件的 SHA-256，拒绝缺项或重复条目。
+download_verified() {
+    local repository="$1" version="$2" name="$3" target="$4" manifest="$4.SHA256SUMS"
+    download "https://github.com/$repository/releases/download/$version/SHA256SUMS" "$manifest"
+    download "https://github.com/$repository/releases/download/$version/$name" "$target"
+    python3 - "$manifest" "$target" "$name" <<'PY'
+import hashlib,pathlib,re,sys
+rows=[]
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    match=re.fullmatch(r'([0-9a-fA-F]{64}) [ *](.+)',line)
+    if match and match[2]==sys.argv[3]:rows.append(match[1].lower())
+if len(rows)!=1 or hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()!=rows[0]:
+    raise SystemExit('制品 SHA-256 校验失败，尚未修改安装文件或服务。')
+PY
+}
+
+# extract_binary 只读取指定普通文件，不解压归档内的路径或符号链接。
+extract_binary() {
+    python3 - "$1" "$2" "$3" "$4" <<'PY'
+import pathlib,shutil,stat,sys,tarfile,zipfile
+archive,kind,name,target=sys.argv[1:]
+if kind=='zip':
+    with zipfile.ZipFile(archive) as package:
+        members=[m for m in package.infolist() if m.filename==name]
+        if len(members)!=1 or members[0].is_dir() or stat.S_ISLNK(members[0].external_attr>>16) or members[0].file_size>256*1024*1024:
+            raise SystemExit('内核归档中缺少唯一有效二进制文件')
+        with package.open(members[0]) as source,open(target,'wb') as output:shutil.copyfileobj(source,output)
+else:
+    with tarfile.open(archive,'r:gz') as package:
+        members=[m for m in package.getmembers() if m.name in (name,'./'+name)]
+        if len(members)!=1 or not members[0].isfile() or members[0].size>256*1024*1024:
+            raise SystemExit('管理端归档中缺少唯一有效二进制文件')
+        with package.extractfile(members[0]) as source,open(target,'wb') as output:shutil.copyfileobj(source,output)
+pathlib.Path(target).chmod(0o700)
+PY
+}
+
+# read_setting 只解析本脚本的 JSON 状态文件，不执行服务环境文件中的内容。
+read_setting() {
+    python3 - "$STATE_FILE" "$1" "$2" <<'PY'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);data=json.loads(p.read_text()) if p.exists() else {}
+print(data.get(sys.argv[2],sys.argv[3]))
+PY
+}
+
+# load_settings 保留更新前的监听地址、端口及部署模式。
+load_settings() {
+    [[ -n "$WEB_BIND" ]] || WEB_BIND="$(read_setting bind 127.0.0.1)"
+    [[ -n "$WEB_PORT" ]] || WEB_PORT="$(read_setting port 8080)"
+    [[ -n "$WEB_MODE" ]] || WEB_MODE="$(read_setting mode bundled)"
+    [[ "$WEB_MODE" == bundled || "$WEB_MODE" == api ]] || die '--mode 只能为 bundled 或 api'
+    python3 - "$WEB_BIND" "$WEB_PORT" <<'PY'
+import ipaddress,sys
+ipaddress.ip_address(sys.argv[1])
+if not sys.argv[2].isdigit() or not 1<=int(sys.argv[2])<=65535:raise SystemExit('Web 端口应为 1–65535')
+PY
+}
+
+# prompt 通过终端读取，支持 curl 管道安装且不会把密码显示到终端。
+prompt() {
+    local destination="$1" label="$2" default="${3:-}" secret="${4:-0}" value
+    [[ "$NON_INTERACTIVE" == 0 && -r /dev/tty ]] || die '首次安装请提供 --config 和 --admin-password-file'
+    printf '%s' "$label" >/dev/tty
+    if [[ -n "$default" ]]; then printf ' [%s]' "$default" >/dev/tty; fi
+    printf ': ' >/dev/tty
+    if [[ "$secret" == 1 ]]; then IFS= read -r -s value </dev/tty; printf '\n' >/dev/tty
+    else IFS= read -r value </dev/tty; fi
+    printf -v "$destination" '%s' "${value:-$default}"
+}
+
+# prepare_config 在临时目录生成初始配置，更新时只读取已有文件。
+prepare_config() {
+    CANDIDATE_CONFIG="$TASK_TEMP/config.json"
+    if [[ -f "$CONFIG_FILE" ]]; then
+        [[ -z "$CONFIG_SOURCE" ]] || die '更新不会覆盖现有配置，请先单独审核配置变更'
+        cp "$CONFIG_FILE" "$CANDIDATE_CONFIG"
+        return
+    fi
+    [[ ! -e "$DATA_DIR" ]] || die '发现管理数据但服务器配置缺失，请恢复原配置后更新'
+    if [[ -n "$CONFIG_SOURCE" ]]; then
+        [[ -f "$CONFIG_SOURCE" ]] || die '指定的服务器配置不存在'
+        cp "$CONFIG_SOURCE" "$CANDIDATE_CONFIG"
+    else
+        local db_host db_port db_name db_user db_password certificate private_key domain core_port
+        prompt certificate '已有 TLS 证书绝对路径'
+        prompt private_key '已有 TLS 私钥绝对路径'
+        prompt domain '代理服务域名'
+        prompt core_port '代理端口' 443
+        prompt db_host 'MySQL 地址' 127.0.0.1
+        prompt db_port 'MySQL 端口' 3306
+        prompt db_name '已创建的 MySQL 数据库' trojan
+        prompt db_user 'MySQL 用户名' trojan
+        prompt db_password 'MySQL 密码' '' 1
+        printf '%s\0' "$certificate" "$private_key" "$domain" "$core_port" "$db_host" "$db_port" "$db_name" "$db_user" "$db_password" | \
+            python3 -c 'import json,sys; v=sys.stdin.buffer.read().decode().split("\0"); config={"run_type":"server","local_addr":"0.0.0.0","local_port":int(v[3]),"remote_addr":"127.0.0.1","remote_port":80,"password":[],"log_level":1,"ssl":{"cert":v[0],"key":v[1],"sni":v[2]},"mysql":{"enabled":True,"server_addr":v[4],"server_port":int(v[5]),"database":v[6],"username":v[7],"password":v[8]}}; open(sys.argv[1],"w").write(json.dumps(config,ensure_ascii=False,indent=2)+"\n")' "$CANDIDATE_CONFIG"
+        unset db_password
+    fi
+    chmod 600 "$CANDIDATE_CONFIG"
+}
+
+# initialize_data 首次启动前创建管理员，更新时完全跳过现有 LevelDB 和 SQL 数据。
+initialize_data() {
+    [[ -f "$CONFIG_FILE" ]] && return 0
+    local password confirmation
+    if [[ -n "$PASSWORD_FILE" ]]; then
+        password="$(python3 - "$PASSWORD_FILE" <<'PY'
+import pathlib,stat,sys
+p=pathlib.Path(sys.argv[1])
+if p.stat().st_mode&0o077:raise SystemExit('管理员密码文件必须为 600 或 400 权限')
+value=p.read_text().rstrip('\r\n')
+if len(value.encode())<12 or '\n' in value or '\r' in value:raise SystemExit('管理员密码至少 12 字节且不能包含换行')
+print(value,end='')
+PY
+)"
+    else
+        prompt password '设置管理员 admin 密码（至少 12 字节）' '' 1
+        prompt confirmation '再次输入管理员密码' '' 1
+        [[ "$password" == "$confirmation" ]] || die '两次密码不一致'
+    fi
+    mkdir -m 700 "$TASK_TEMP/initial-data"
+    printf '%s\n' "$password" | TROJAN_CONFIG="$CANDIDATE_CONFIG" TROJAN_DATA_DIR="$TASK_TEMP/initial-data" \
+        "$TASK_TEMP/manager" init --admin-password-stdin
+    unset password confirmation
+}
+
+# backup_files 在服务停止后保存一致的配置、管理员、JWT 和可执行文件快照。
+backup_files() {
+    mkdir -p "$BACKUP_ROOT"
+    BACKUP="$(mktemp -d "$BACKUP_ROOT/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")"
+    local variable path
+    for variable in MANAGER_BIN CORE_BIN INSTALLER_FILE CONFIG_FILE ENV_FILE STATE_FILE WEB_UNIT CORE_UNIT; do
+        path="${!variable}"
+        if [[ -e "$path" || -L "$path" ]]; then cp -a "$path" "$BACKUP/$variable"; fi
+    done
+    if [[ -d "$DATA_DIR" ]]; then cp -a "$DATA_DIR" "$BACKUP/DATA_DIR"; fi
+    TRANSACTION=1
+}
+
+# restore_services 恢复失败前服务的启用和运行状态，不启动原本停止的服务。
+restore_services() {
+    if [[ "$WAS_CORE_ENABLED" == 1 ]]; then systemctl enable trojan >/dev/null 2>&1; else systemctl disable trojan >/dev/null 2>&1; fi
+    if [[ "$WAS_WEB_ENABLED" == 1 ]]; then systemctl enable trojan-web >/dev/null 2>&1; else systemctl disable trojan-web >/dev/null 2>&1; fi
+    if [[ "$WAS_CORE_ACTIVE" == 1 ]]; then systemctl start trojan; fi
+    if [[ "$WAS_WEB_ACTIVE" == 1 ]]; then systemctl start trojan-web; fi
+}
+
+# rollback 将失败的新文件隔离到备份目录，并恢复更新前的完整状态。
+rollback() {
+    echo "安装或健康检查失败，正在恢复：$BACKUP" >&2
+    systemctl stop trojan-web trojan >/dev/null 2>&1 || true
+    mkdir -p "$BACKUP/failed"
+    local variable path
+    for variable in MANAGER_BIN CORE_BIN INSTALLER_FILE CONFIG_FILE ENV_FILE STATE_FILE WEB_UNIT CORE_UNIT; do
+        path="${!variable}"
+        if [[ -e "$path" || -L "$path" ]]; then mv "$path" "$BACKUP/failed/$variable"; fi
+        if [[ -e "$BACKUP/$variable" || -L "$BACKUP/$variable" ]]; then
+            mkdir -p "$(dirname "$path")"; cp -a "$BACKUP/$variable" "$path"
+        fi
+    done
+    if [[ -e "$DATA_DIR" ]]; then mv "$DATA_DIR" "$BACKUP/failed/DATA_DIR"; fi
+    if [[ -d "$BACKUP/DATA_DIR" ]]; then cp -a "$BACKUP/DATA_DIR" "$DATA_DIR"; fi
     systemctl daemon-reload
-
-    #移除trojan的专用db
-    docker rm -f trojan-mysql trojan-mariadb >/dev/null 2>&1
-    rm -rf /home/mysql /home/mariadb >/dev/null 2>&1
-    
-    #移除环境变量
-    sed -i '/trojan/d' ~/.${shell_way}rc
-    source ~/.${shell_way}rc
-
-    colorEcho ${green} "uninstall success!"
+    restore_services
 }
 
-checkSys() {
-    #检查是否为Root
-    [ $(id -u) != "0" ] && { colorEcho ${red} "Error: You must be root to run this script"; exit 1; }
-
-    arch=$(uname -m 2> /dev/null)
-    if [[ $arch != x86_64 && $arch != aarch64 ]];then
-        colorEcho $yellow "not support $arch machine".
-        exit 1
+# cleanup 即使中途被中断也会回滚，不删除留作人工恢复的私有备份。
+cleanup() {
+    local status=$?
+    trap - EXIT INT TERM
+    set +e
+    if [[ "$status" != 0 ]]; then
+        if [[ "$TRANSACTION" == 1 ]]; then rollback
+        elif [[ "$SERVICES_STOPPED" == 1 ]]; then restore_services; fi
     fi
+    [[ -z "$TASK_TEMP" ]] || rm -rf "$TASK_TEMP"
+    exit "$status"
+}
 
-    if [[ `command -v apt-get` ]];then
-        package_manager='apt-get'
-    elif [[ `command -v dnf` ]];then
-        package_manager='dnf'
-    elif [[ `command -v yum` ]];then
-        package_manager='yum'
+# write_services 为两个服务固定配置路径，不引入上游安装脚本。
+write_services() {
+    local api_only=0
+    [[ "$WEB_MODE" != api ]] || api_only=1
+    python3 - "$ENV_FILE" "$CONFIG_FILE" "$CORE_BIN" "$DATA_DIR" "$api_only" <<'PYENV'
+import pathlib,sys
+path=pathlib.Path(sys.argv[1])
+managed=dict(zip(('TROJAN_CONFIG','TROJAN_CORE_BIN','TROJAN_DATA_DIR','TROJAN_WEB_API_ONLY'),sys.argv[2:]))
+managed.update(TROJAN_LOCAL_MODE='0',GIN_MODE='release')
+lines=path.read_text().splitlines() if path.exists() else []
+kept=[line for line in lines if line.split('=',1)[0].strip() not in managed]
+path.write_text('\n'.join(kept+[f'{key}={value}' for key,value in managed.items()])+'\n')
+PYENV
+    cat > "$CORE_UNIT" <<UNIT
+[Unit]
+Description=Custom Trojan-Go proxy
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+EnvironmentFile=$ENV_FILE
+ExecStart=$CORE_BIN -config $CONFIG_FILE
+Restart=on-failure
+RestartSec=3s
+KillSignal=SIGINT
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+    cat > "$WEB_UNIT" <<UNIT
+[Unit]
+Description=Custom Trojan web management
+After=network-online.target trojan.service
+Wants=network-online.target trojan.service
+[Service]
+Type=simple
+EnvironmentFile=$ENV_FILE
+ExecStart=$MANAGER_BIN web --host $WEB_BIND --port $WEB_PORT
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 600 "$ENV_FILE"
+    chmod 644 "$CORE_UNIT" "$WEB_UNIT"
+}
+
+# health_check 同时检查内核监听和带鉴权管理服务，失败会触发回滚。
+health_check() {
+    local attempt host
+    host="$WEB_BIND"
+    [[ "$host" != 0.0.0.0 ]] || host=127.0.0.1
+    [[ "$host" != :: ]] || host=::1
+    [[ "$host" != *:* ]] || host="[$host]"
+    for attempt in {1..20}; do
+        if systemctl is-active --quiet trojan && systemctl is-active --quiet trojan-web && \
+            curl --noproxy '*' --fail --silent --max-time 2 "http://$host:$WEB_PORT/api/auth/check" >/dev/null && \
+            python3 - "$CONFIG_FILE" <<'PY'
+import json,socket,sys
+c=json.load(open(sys.argv[1])); host=c.get('local_addr','0.0.0.0')
+if host=='0.0.0.0':host='127.0.0.1'
+if host=='::':host='::1'
+with socket.create_connection((host,int(c['local_port'])),timeout=2):pass
+PY
+        then return 0; fi
+        sleep 1
+    done
+    echo '服务未通过健康检查，请查看 journalctl -u trojan -u trojan-web。' >&2
+    return 1
+}
+
+# apply_install 只在全部下载和预检完成后停止服务，并在失败时恢复原状态。
+apply_install() {
+    systemctl is-active --quiet trojan-web 2>/dev/null && WAS_WEB_ACTIVE=1 || true
+    systemctl is-active --quiet trojan 2>/dev/null && WAS_CORE_ACTIVE=1 || true
+    systemctl is-enabled --quiet trojan-web 2>/dev/null && WAS_WEB_ENABLED=1 || true
+    systemctl is-enabled --quiet trojan 2>/dev/null && WAS_CORE_ENABLED=1 || true
+    SERVICES_STOPPED=1
+    if [[ "$WAS_WEB_ACTIVE" == 1 || -f "$WEB_UNIT" ]]; then systemctl stop trojan-web; fi
+    if [[ "$WAS_CORE_ACTIVE" == 1 || -f "$CORE_UNIT" ]]; then systemctl stop trojan; fi
+    backup_files
+    mkdir -p "$(dirname "$MANAGER_BIN")" "$(dirname "$CORE_BIN")" "$(dirname "$CONFIG_FILE")" "$STATE_DIR" "$(dirname "$WEB_UNIT")" "$(dirname "$DATA_DIR")" "$(dirname "$INSTALLER_FILE")"
+    install -m 755 "$TASK_TEMP/manager" "$MANAGER_BIN.next.$$"
+    mv -f "$MANAGER_BIN.next.$$" "$MANAGER_BIN"
+    install -m 755 "$TASK_TEMP/core" "$CORE_BIN.next.$$"
+    mv -f "$CORE_BIN.next.$$" "$CORE_BIN"
+    install -m 755 "$TASK_TEMP/installer" "$INSTALLER_FILE.next.$$"
+    mv -f "$INSTALLER_FILE.next.$$" "$INSTALLER_FILE"
+    if [[ ! -f "$CONFIG_FILE" ]]; then
+        install -m 600 "$CANDIDATE_CONFIG" "$CONFIG_FILE"
+        mv "$TASK_TEMP/initial-data" "$DATA_DIR"
+    fi
+    write_services
+    systemctl daemon-reload
+    if [[ "$NO_START" == 0 ]]; then
+        systemctl enable trojan trojan-web
+        systemctl start trojan
+        systemctl start trojan-web
+        health_check
     else
-        colorEcho $red "Not support OS!"
-        exit 1
+        # 离线更新仍恢复原本运行的服务，避免一次更新意外长期停服。
+        restore_services
+        if [[ "$WAS_WEB_ACTIVE" == 1 && "$WAS_CORE_ACTIVE" == 1 ]]; then health_check; fi
     fi
-
-    # 缺失/usr/local/bin路径时自动添加
-    [[ -z `echo $PATH|grep /usr/local/bin` ]] && { echo 'export PATH=$PATH:/usr/local/bin' >> /etc/bashrc; source /etc/bashrc; }
+    python3 - "$STATE_FILE" "$WEB_VERSION" "$CORE_VERSION" "$WEB_BIND" "$WEB_PORT" "$WEB_MODE" <<'PY'
+import json,os,pathlib,sys
+path=pathlib.Path(sys.argv[1]);temp=path.with_suffix('.next')
+temp.write_text(json.dumps(dict(zip(('web_version','core_version','bind','port','mode'),sys.argv[2:])),indent=2)+'\n');os.replace(temp,path)
+PY
+    TRANSACTION=0
+    SERVICES_STOPPED=0
+    echo "安装/更新成功：管理端 ${WEB_VERSION}，二开内核 ${CORE_VERSION}"
+    echo "管理地址：http://${WEB_BIND}:${WEB_PORT}；管理员：admin"
+    echo "配置：${CONFIG_FILE}；完整备份：$BACKUP"
 }
 
-#安装依赖
-installDependent(){
-    if [[ ${package_manager} == 'dnf' || ${package_manager} == 'yum' ]];then
-        ${package_manager} install socat crontabs bash-completion -y
-    else
-        ${package_manager} update
-        ${package_manager} install socat cron bash-completion xz-utils -y
+# main 串行完成下载、校验、初始化和可回滚部署。
+main() {
+    parse_args "$@"
+    [[ "$(uname -s)" == Linux ]] || die '仅支持 Linux systemd 服务器'
+    [[ "$(id -u)" == 0 ]] || die '请使用 root 或 sudo 运行'
+    command -v systemctl >/dev/null 2>&1 || die '需要 systemd'
+    [[ -d /run/systemd/system ]] || die '当前系统未运行 systemd'
+    install_dependencies
+    set_paths
+    mkdir -p /run/lock
+    exec 9>/run/lock/trojan-web-install.lock
+    flock -n 9 || die '另一个安装/更新任务正在运行'
+    TASK_TEMP="$(mktemp -d)"
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ "$ACTION" == auto || "$ACTION" == install ]]; then
+        if [[ -f "$CONFIG_FILE" ]]; then ACTION=update; else ACTION=install; fi
     fi
+    [[ "$ACTION" != update || -f "$CONFIG_FILE" ]] || die '尚未安装，请先执行 install'
+    load_settings
+    local architecture core_arch web_asset core_asset binary
+    case "$(uname -m)" in
+        x86_64) architecture=amd64; core_arch=amd64 ;;
+        aarch64|arm64) architecture=arm64; core_arch=armv8 ;;
+        *) die '仅支持 AMD64 和 ARM64' ;;
+    esac
+    web_asset="trojan-web-linux-$architecture.tar.gz"; binary=trojan
+    if [[ "$WEB_MODE" == api ]]; then web_asset="trojan-web-api-linux-$architecture.tar.gz"; binary=trojan-api; fi
+    core_asset="trojan-go-linux-$core_arch.zip"
+    WEB_VERSION="$(resolve_version "$WEB_REPOSITORY" "$WEB_VERSION" "$web_asset")"
+    CORE_VERSION="$(resolve_version "$CORE_REPOSITORY" "$CORE_VERSION" "$core_asset")"
+    echo "准备管理端 $WEB_VERSION 和二开内核 $CORE_VERSION ..."
+    download_verified "$WEB_REPOSITORY" "$WEB_VERSION" "$web_asset" "$TASK_TEMP/web.tar.gz"
+    download_verified "$WEB_REPOSITORY" "$WEB_VERSION" install.sh "$TASK_TEMP/installer"
+    bash -n "$TASK_TEMP/installer"
+    download_verified "$CORE_REPOSITORY" "$CORE_VERSION" "$core_asset" "$TASK_TEMP/core.zip"
+    extract_binary "$TASK_TEMP/web.tar.gz" tar "$binary" "$TASK_TEMP/manager"
+    extract_binary "$TASK_TEMP/core.zip" zip trojan-go "$TASK_TEMP/core"
+    [[ "$(timeout 5 "$TASK_TEMP/core" -user-routing-capabilities)" == '{"user_routing":1}' ]] || die '下载的内核不支持用户路由'
+    "$TASK_TEMP/manager" init --help >/dev/null || die '管理端版本过旧，缺少安装初始化命令'
+    if [[ "$ACTION" == check ]]; then echo '制品下载、SHA-256、架构运行和二开能力检查通过，未修改服务。'; return; fi
+    prepare_config
+    TROJAN_CONFIG="$CANDIDATE_CONFIG" "$TASK_TEMP/manager" init --check
+    initialize_data
+    apply_install
 }
 
-setupCron() {
-    if [[ `crontab -l 2>/dev/null|grep acme` ]]; then
-        if [[ -z `crontab -l 2>/dev/null|grep trojan-web` || `crontab -l 2>/dev/null|grep trojan-web|grep "&"` ]]; then
-            #计算北京时间早上3点时VPS的实际时间
-            origin_time_zone=$(date -R|awk '{printf"%d",$6}')
-            local_time_zone=${origin_time_zone%00}
-            beijing_zone=8
-            beijing_update_time=3
-            diff_zone=$[$beijing_zone-$local_time_zone]
-            local_time=$[$beijing_update_time-$diff_zone]
-            if [ $local_time -lt 0 ];then
-                local_time=$[24+$local_time]
-            elif [ $local_time -ge 24 ];then
-                local_time=$[$local_time-24]
-            fi
-            crontab -l 2>/dev/null|sed '/acme.sh/d' > crontab.txt
-            echo "0 ${local_time}"' * * * systemctl stop trojan-web; "/root/.acme.sh"/acme.sh --cron --home "/root/.acme.sh" > /dev/null; systemctl start trojan-web' >> crontab.txt
-            crontab crontab.txt
-            rm -f crontab.txt
-        fi
-    fi
-}
-
-installTrojan(){
-    local show_tip=0
-    if [[ $update == 1 ]];then
-        systemctl stop trojan-web >/dev/null 2>&1
-        rm -f /usr/local/bin/trojan
-    fi
-    lastest_version=$(curl -H 'Cache-Control: no-cache' -s "$version_check" | grep 'tag_name' | cut -d\" -f4)
-    echo "正在下载管理程序`colorEcho $blue $lastest_version`版本..."
-    [[ $arch == x86_64 ]] && bin="trojan-linux-amd64" || bin="trojan-linux-arm64" 
-    curl -L "$download_url/$lastest_version/$bin" -o /usr/local/bin/trojan
-    chmod +x /usr/local/bin/trojan
-    if [[ ! -e /etc/systemd/system/trojan-web.service ]];then
-        show_tip=1
-        curl -L $service_url -o /etc/systemd/system/trojan-web.service
-        systemctl daemon-reload
-        systemctl enable trojan-web
-    fi
-    #命令补全环境变量
-    [[ -z $(grep trojan ~/.${shell_way}rc) ]] && echo "source <(trojan completion ${shell_way})" >> ~/.${shell_way}rc
-    source ~/.${shell_way}rc
-    if [[ $update == 0 ]];then
-        colorEcho $green "安装trojan管理程序成功!\n"
-        echo -e "运行命令`colorEcho $blue trojan`可进行trojan管理\n"
-        /usr/local/bin/trojan
-    else
-        if [[ `cat /usr/local/etc/trojan/config.json|grep -w "\"db\""` ]];then
-            sed -i "s/\"db\"/\"database\"/g" /usr/local/etc/trojan/config.json
-            systemctl restart trojan
-        fi
-        /usr/local/bin/trojan upgrade db
-        if [[ -z `cat /usr/local/etc/trojan/config.json|grep sni` ]];then
-            /usr/local/bin/trojan upgrade config
-        fi
-        systemctl restart trojan-web
-        colorEcho $green "更新trojan管理程序成功!\n"
-    fi
-    setupCron
-    [[ $show_tip == 1 ]] && echo "浏览器访问'`colorEcho $blue https://域名`'可在线trojan多用户管理"
-}
-
-main(){
-    [[ ${help} == 1 ]] && help && return
-    [[ ${remove} == 1 ]] && removeTrojan && return
-    [[ $update == 0 ]] && echo "正在安装trojan管理程序.." || echo "正在更新trojan管理程序.."
-    checkSys
-    [[ $update == 0 ]] && installDependent
-    installTrojan
-}
-
-main
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

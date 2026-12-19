@@ -1,5 +1,7 @@
 # 前后端源码与部署
 
+服务器的一键安装、更新和回滚见 [一键安装文档](installation.md)。
+
 `frontend/` 是 Jrohy/trojan-web 的原版 Vue 3 + Element Plus 前端，已合入本项目。上游默认分支本次最新提交为 `b42847e61f92d4fcafa63e450069bd0f2009f9b4`（2023-09-24），见 `frontend/UPSTREAM.md`。Go 管理后端仍在项目根目录，两者共用已有数据库和账号。管理内核固定为 `trojan-go`，忽略历史类型设置，安装与更新均使用 trojan-go；前端和命令行不提供类型切换，旧切换接口返回 403。
 
 出站与路由入口位于用户管理每一行的“编辑 → 出站与路由”，打开时直接选择该用户；侧栏不再单独列出此项。设置页使用用户管理下的 `/#/user/routing?username=用户名` 地址，旧 `/#/routing` 地址自动跳转并保留所选用户，并提供返回用户管理入口。原用户管理、仪表盘和 Trojan 管理页面保留。普通用户只能访问本人的用户资料及路由设置；仪表盘、内核管理、全量账号操作仍需管理员权限。
@@ -17,7 +19,7 @@ make build
 
 所有运行时依赖随构建产物提供，前端不再从公共 CDN 加载 Vue、Element Plus 等脚本。构建产物、node_modules、web/templates 和 build 目录不纳入版本控制。修改前端后需重新 `make build`。
 
-`bash build.sh <版本号>` 构建 Linux AMD64/ARM64 的内嵌版、纯后端版和独立前端压缩包，输出到 `build/release`，并生成 SHA256SUMS。脚本仅构建，不上传。推送 `v*` 标签后由 GitHub Actions 测试、构建并发布到当前仓库的 Releases；只发布二进制制品，不发布原上游 Docker 镜像。
+`bash build.sh <版本号>` 构建 Linux AMD64/ARM64 的内嵌版、纯后端版和独立前端压缩包，输出到 `build/release`，并生成 SHA256SUMS。制品还包含 `install.sh`，脚本仅构建，不上传。推送 `v*` 标签后由 GitHub Actions 测试、构建并发布到当前仓库的 Releases；只发布二进制制品，不发布原上游 Docker 镜像。
 
 ## 前后端分离部署
 
