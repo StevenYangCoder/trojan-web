@@ -1,119 +1,74 @@
 #!/bin/bash
-# source: https://github.com/trojan-gfw/trojan-quickstart
-set -eo pipefail
-
-# trojan: 0, trojan-go: 1
-TYPE=0
-
+# 安装来源固定为本项目的二开内核，禁止回退到原版发行包。
+set -euo pipefail
+CORE_REPOSITORY="StevenYangCoder/trojan-go"
 INSTALL_VERSION=""
-
-while [[ $# > 0 ]];do
-    KEY="$1"
-    case $KEY in
-        -v|--version)
-        INSTALL_VERSION="$2"
-        echo -e "prepare install $INSTALL_VERSION version..\n"
-        shift
-        ;;
-        -g|--go)
-        TYPE=1
-        ;;
-        *)
-                # unknown option
-        ;;
+CHECK_ONLY=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -v|--version) [[ $# -ge 2 ]] || { echo '缺少版本号' >&2; exit 1; }; INSTALL_VERSION="$2"; shift 2 ;;
+        --check) CHECK_ONLY=1; shift ;;
+        -g|--go) shift ;;
+        *) echo "不支持的参数: $1" >&2; exit 1 ;;
     esac
-    shift # past argument or value
 done
-#############################
-
-function prompt() {
-    while true; do
-        read -p "$1 [y/N] " yn
-        case $yn in
-            [Yy] ) return 0;;
-            [Nn]|"" ) return 1;;
-        esac
-    done
-}
-
-if [[ $(id -u) != 0 ]]; then
-    echo Please run this script as root.
-    exit 1
+if [[ -n "$INSTALL_VERSION" && ! "$INSTALL_VERSION" =~ ^v?[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo '版本号格式无效' >&2; exit 1
 fi
-
-ARCH=$(uname -m 2> /dev/null)
-if [[ $ARCH != x86_64 && $ARCH != aarch64 ]];then
-    echo "not support $ARCH machine".
-    exit 1
-fi
-if [[ $TYPE == 0 && $ARCH != x86_64 ]];then
-    echo "trojan not support $ARCH machine"
-    exit 1
-fi
-
-if [[ $TYPE == 0 ]];then
-    CHECKVERSION="https://api.github.com/repos/trojan-gfw/trojan/releases/latest"
-else
-    CHECKVERSION="https://api.github.com/repos/p4gefau1t/trojan-go/releases"
+if [[ "$CHECK_ONLY" == 0 && $(id -u) != 0 ]]; then
+    echo '安装需要 root 权限。' >&2; exit 1
 fi
 NAME=trojan
-if [[ -z $INSTALL_VERSION ]];then
-    VERSION=$(curl -H 'Cache-Control: no-cache' -s "$CHECKVERSION" | grep 'tag_name' | cut -d\" -f4 | sed 's/v//g' | head -n 1)
-else
-    if [[ -z `curl -H 'Cache-Control: no-cache' -s "$CHECKVERSION"|grep 'tag_name'|grep $INSTALL_VERSION` ]];then
-        echo "no $INSTALL_VERSION version file!"
-        exit 1
-    fi
-    VERSION=`echo "$INSTALL_VERSION"|sed 's/v//g'`
-fi
-if [[ $TYPE == 0 ]];then
-    TARBALL="$NAME-$VERSION-linux-amd64.tar.xz"
-    DOWNLOADURL="https://github.com/trojan-gfw/$NAME/releases/download/v$VERSION/$TARBALL"
-else
-    [[ $ARCH == x86_64 ]] && TARBALL="trojan-go-linux-amd64.zip" || TARBALL="trojan-go-linux-armv8.zip" 
-    DOWNLOADURL="https://github.com/p4gefau1t/trojan-go/releases/download/v$VERSION/$TARBALL"
-fi
-
-TMPDIR="$(mktemp -d)"
 INSTALLPREFIX="/usr/bin/$NAME"
 SYSTEMDPREFIX=/etc/systemd/system
-
-BINARYPATH="$INSTALLPREFIX/$NAME"
-CONFIGPATH="/usr/local/etc/$NAME/config.json"
+BINARYPATH="${TROJAN_CORE_BIN:-$INSTALLPREFIX/$NAME}"
+CONFIGPATH="${TROJAN_CONFIG:-/usr/local/etc/$NAME/config.json}"
 SYSTEMDPATH="$SYSTEMDPREFIX/$NAME.service"
-
-echo Creating $NAME install directory
-mkdir -p $INSTALLPREFIX /usr/local/etc/$NAME
-
-echo Entering temp directory $TMPDIR...
-cd "$TMPDIR"
-
-echo Downloading $NAME $VERSION...
-curl -LO --progress-bar "$DOWNLOADURL" || wget -q --show-progress "$DOWNLOADURL"
-
-echo Unpacking $NAME $VERSION...
-if [[ $TYPE == 0 ]];then
-    tar xf "$TARBALL"
-    cd "$NAME"
-else
-    if [[ -z `command -v unzip` ]];then
-        if [[ `command -v dnf` ]];then
-            dnf install unzip -y
-        elif [[ `command -v yum` ]];then
-            yum install unzip -y
-        elif [[ `command -v apt-get` ]];then
-            apt-get install unzip -y
-        fi
-    fi
-    unzip "$TARBALL"
-    mv trojan-go trojan
+if [[ "$BINARYPATH" != /* || "$CONFIGPATH" != /* || "$BINARYPATH" == *[[:space:]]* || "$CONFIGPATH" == *[[:space:]]* ]]; then
+    echo '部署路径必须为不含空白的绝对路径。' >&2; exit 1
 fi
-
-echo Installing $NAME $VERSION to $BINARYPATH...
-install -Dm755 "$NAME" "$BINARYPATH"
-
+task_tmp="$(mktemp -d)"
+trap 'rm -rf "$task_tmp"' EXIT
+candidate="${TROJAN_CORE_SOURCE:-}"
+if [[ -z "$candidate" ]]; then
+    case "$(uname -m)" in
+        x86_64) archive="trojan-go-linux-amd64.zip" ;;
+        aarch64|arm64) archive="trojan-go-linux-armv8.zip" ;;
+        *) echo '不支持此架构。' >&2; exit 1 ;;
+    esac
+    if [[ -n "$INSTALL_VERSION" ]]; then
+        tag="v${INSTALL_VERSION#v}"
+    else
+        # 此仓库的构建流程发布预发行版，因此查询 releases 列表。
+        metadata=$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/$CORE_REPOSITORY/releases?per_page=20")
+        tag=$(printf '%s' "$metadata" | grep '"tag_name"' | head -n 1 | cut -d '"' -f 4) || true
+    fi
+    if [[ -z "${tag:-}" || ! "$tag" =~ ^v?[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+        echo "未找到 $CORE_REPOSITORY 可用发行版，请发布二开内核或设置 TROJAN_CORE_SOURCE。" >&2; exit 1
+    fi
+    echo "下载二开内核 $CORE_REPOSITORY $tag ..."
+    curl -fL --connect-timeout 10 --max-time 180 -o "$task_tmp/core.zip" "https://github.com/$CORE_REPOSITORY/releases/download/$tag/$archive"
+    unzip -q "$task_tmp/core.zip" -d "$task_tmp/core"
+    candidate="$task_tmp/core/trojan-go"
+    chmod u+x "$candidate"
+fi
+if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
+    echo '二开内核文件不存在或不可执行。' >&2; exit 1
+fi
+# 验证后才允许覆盖内核；不支持用户路由的上游版本不会被安装。
+capabilities=$("$candidate" -user-routing-capabilities) || { echo '内核能力查询失败。' >&2; exit 1; }
+if [[ $(printf '%s' "$capabilities" | tr -d '[:space:]') != '{"user_routing":1}' ]]; then
+    echo '需要支持 user_routing=1 的二开 trojan-go，拒绝安装原版或不兼容内核。' >&2; exit 1
+fi
+if [[ "$CHECK_ONLY" == 1 ]]; then
+    echo '二开内核能力校验通过。'; exit 0
+fi
+mkdir -p "$(dirname "$BINARYPATH")" "$(dirname "$CONFIGPATH")"
+# 使用同目录替换，避免安装失败时留下不完整的运行文件。
+install -m755 "$candidate" "$BINARYPATH.next.$$"
+mv -f "$BINARYPATH.next.$$" "$BINARYPATH"
 echo Installing $NAME server config to $CONFIGPATH...
-if ! [[ -f "$CONFIGPATH" ]] || prompt "The server config already exists in $CONFIGPATH, overwrite?"; then
+if [[ ! -f "$CONFIGPATH" ]]; then
     cat > "$CONFIGPATH" << EOF
 {
     "run_type": "server",
@@ -173,7 +128,8 @@ fi
 
 if [[ -d "$SYSTEMDPREFIX" ]]; then
     echo Installing $NAME systemd service to $SYSTEMDPATH...
-    [[ $TYPE == 1 ]] && { NAME="trojan-go"; FLAG="-config"; }
+    NAME="trojan-go"
+    FLAG="-config"
     cat > "$SYSTEMDPATH" << EOF
 [Unit]
 Description=$NAME
@@ -194,7 +150,4 @@ EOF
     systemctl daemon-reload
 fi
 
-echo Deleting temp directory $TMPDIR...
-rm -rf "$TMPDIR"
-
-echo Done!
+echo '二开 trojan-go 内核安装完成。'

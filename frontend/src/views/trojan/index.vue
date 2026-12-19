@@ -229,6 +229,8 @@ export default {
                         message: this.$t('trojan.updateSuccess'),
                         type: 'success'
                     })
+                } else {
+                    this.$message.error(result.Msg)
                 }
             } catch (e) {
                 this.getLog()

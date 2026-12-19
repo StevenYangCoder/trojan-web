@@ -44,7 +44,9 @@ func Restart() *ResponseBody {
 func Update() *ResponseBody {
 	responseBody := ResponseBody{Msg: "success"}
 	defer TimeCost(time.Now(), &responseBody)
-	trojan.InstallTrojan("")
+	if err := trojan.InstallTrojan(""); err != nil {
+		responseBody.Msg = err.Error()
+	}
 	return &responseBody
 }
 

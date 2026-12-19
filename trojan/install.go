@@ -3,6 +3,8 @@ package trojan
 import (
 	"fmt"
 	"net"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +24,9 @@ func InstallMenu() {
 	menu := []string{"更新trojan", "证书申请", "安装mysql"}
 	switch util.LoopInput("请选择: ", menu, true) {
 	case 1:
-		InstallTrojan("")
+		if err := InstallTrojan(""); err != nil {
+			fmt.Println(err)
+		}
 	case 2:
 		InstallTls()
 	case 3:
@@ -40,19 +44,25 @@ func InstallDocker() {
 	}
 }
 
-// InstallTrojan 安装trojan
-func InstallTrojan(version string) {
-	fmt.Println()
-	data := string(asset.GetAsset("trojan-install.sh"))
-	// 安装和更新始终选择 trojan-go。
-	data = strings.ReplaceAll(data, "TYPE=0", "TYPE=1")
-	if version != "" {
-		data = strings.ReplaceAll(data, "INSTALL_VERSION=\"\"", "INSTALL_VERSION=\""+version+"\"")
+// InstallTrojan 仅安装本项目二开内核，校验失败时不替换运行文件或重启服务。
+func InstallTrojan(version string) error {
+	if os.Getenv("TROJAN_LOCAL_MODE") == "1" {
+		return fmt.Errorf("本地模式使用 TROJAN_CORE_BIN 指定的二开内核，请本地编译并替换，不通过网页下载安装")
 	}
-	util.ExecCommand(data)
+	args := []string{"-s", "--"}
+	if version != "" {
+		args = append(args, "--version", version)
+	}
+	command := exec.Command("bash", args...)
+	command.Stdin = strings.NewReader(string(asset.GetAsset("trojan-install.sh")))
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	if err := command.Run(); err != nil {
+		return fmt.Errorf("二开内核安装失败，请检查发行包或 TROJAN_CORE_SOURCE：%w", err)
+	}
 	util.OpenPort(443)
 	util.SystemctlRestart("trojan")
 	util.SystemctlEnable("trojan")
+	return nil
 }
 
 // InstallTls 安装证书

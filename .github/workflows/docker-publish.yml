@@ -17,6 +17,7 @@ env:
 
 jobs:
   buildx:
+    if: github.repository == 'Jrohy/trojan'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

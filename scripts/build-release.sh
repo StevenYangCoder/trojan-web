@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# 构建管理端的内嵌版、纯后端版及独立前端，不执行上传。
+set -euo pipefail
+version="${1:?用法: bash scripts/build-release.sh v0.1.0-user-routing.1}"
+[[ "$version" =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || { echo '版本号格式无效' >&2; exit 1; }
+cd "$(dirname "$0")/.."
+commit="$(git rev-parse HEAD)"
+build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+output="$PWD/build/release"
+mkdir -p "$output"
+npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
+npm --prefix frontend test
+npm --prefix frontend run build:embedded
+go test ./...
+go test -tags webui ./...
+for arch in amd64 arm64; do
+    for variant in bundled api; do
+        name="trojan-web-linux-$arch"
+        binary=trojan
+        tags=webui
+        if [[ "$variant" == api ]]; then
+            name="trojan-web-api-linux-$arch"
+            binary=trojan-api
+            tags=''
+        fi
+        stage="$output/$name"
+        mkdir -p "$stage"
+        CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -tags "$tags" -trimpath \
+            -ldflags="-s -w -X trojan/trojan.MVersion=$version -X trojan/trojan.BuildDate=$build_date -X trojan/trojan.GitVersion=$commit" \
+            -o "$stage/$binary" .
+        cp docs/deployment.md "$stage/DEPLOYMENT.md"
+        cp docs/user-routing.md "$stage/USER_ROUTING.md"
+        tar -czf "$output/$name.tar.gz" -C "$stage" .
+    done
+done
+tar -czf "$output/trojan-web-frontend.tar.gz" -C frontend/dist .
+python3 - "$output" <<'PY'
+import hashlib,pathlib,sys
+output=pathlib.Path(sys.argv[1])
+(output/'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted(output.glob('trojan-web-*.tar.gz'))))
+PY
+cat > "$output/RELEASE_NOTES.md" <<NOTES
+二开 trojan-web 用户出站与路由管理版本。
+
+源码提交：$commit
+
+- trojan-web-linux-*.tar.gz：已嵌入完整 Vue 前端，运行 trojan web。
+- trojan-web-api-linux-*.tar.gz：纯后端，运行 TROJAN_WEB_API_ONLY=1 ./trojan-api web。
+- trojan-web-frontend.tar.gz：可独立部署的 Vue 前端。
+- 管理内核固定为 StevenYangCoder/trojan-go，要求 user_routing=1。
+- 出站与路由入口：用户管理 → 编辑 → 出站与路由。
+- SHA256SUMS 提供全部制品的 SHA-256 校验值。
+NOTES

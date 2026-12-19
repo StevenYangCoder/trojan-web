@@ -91,7 +91,7 @@ func checkRoutingEngine(ctx context.Context) error {
 		UserRouting int `json:"user_routing"`
 	}
 	if err != nil || json.Unmarshal(data, &version) != nil || version.UserRouting != 1 {
-		return fmt.Errorf("需要安装支持用户路由的 Trojan-Go 内核后才能应用")
+		return fmt.Errorf("需要使用 StevenYangCoder/trojan-go 二开内核（user_routing=1），请检查 TROJAN_CORE_BIN")
 	}
 	return nil
 }

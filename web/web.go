@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
@@ -184,6 +185,11 @@ func noTokenRouter(router *gin.Engine) {
 
 // Start web启动入口
 func Start(host string, port, timeout int, isSSL bool) {
+	// 所有部署方式都要求二开内核，避免原版静默忽略用户路由配置。
+	if err := checkRoutingEngine(context.Background()); err != nil {
+		fmt.Println(err)
+		return
+	}
 	// 本地启动使用独立配置和受管理子进程，不调用 Linux 服务或防火墙命令。
 	if os.Getenv("TROJAN_LOCAL_MODE") == "1" {
 		cfg := core.GetConfig()

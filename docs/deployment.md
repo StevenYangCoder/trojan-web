@@ -17,7 +17,7 @@ make build
 
 所有运行时依赖随构建产物提供，前端不再从公共 CDN 加载 Vue、Element Plus 等脚本。构建产物、node_modules、web/templates 和 build 目录不纳入版本控制。修改前端后需重新 `make build`。
 
-`build.sh` 的原发布编译步骤也先构建前端，并使用 `webui` 标签。该脚本含有发布操作，单纯本地构建请使用 Makefile。
+`bash build.sh <版本号>` 构建 Linux AMD64/ARM64 的内嵌版、纯后端版和独立前端压缩包，输出到 `build/release`，并生成 SHA256SUMS。脚本仅构建，不上传。推送 `v*` 标签后由 GitHub Actions 测试、构建并发布到当前仓库的 Releases；只发布二进制制品，不发布原上游 Docker 镜像。
 
 ## 前后端分离部署
 
@@ -83,3 +83,20 @@ go test -tags webui ./...
 ```
 
 默认 `go build` 是纯后端；只有 `webui` 标签会嵌入生成的静态文件。旧 `/routing` 地址在捆绑模式中跳转到 `/#/user/routing`。
+
+## 二开内核来源
+
+管理端仅支持 `StevenYangCoder/trojan-go` 二开内核。默认从该仓库的 GitHub Releases 下载当前架构的发行包（`trojan-go-linux-amd64.zip` 或 `trojan-go-linux-armv8.zip`），不会回退到上游。未发布本次二开代码的发行包时，请先构建并安装本地产物：
+
+```sh
+# 在你的 trojan-go 项目中构建服务器对应架构的 Linux 内核
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/trojan-go-custom .
+# 在部署服务器上，使用 trojan-web 管理程序安装上传的产物
+sudo TROJAN_CORE_SOURCE=/path/to/trojan-go-custom ./build/trojan update
+```
+
+`TROJAN_CORE_SOURCE` 是安装来源文件，`TROJAN_CORE_BIN` 是管理和运行的内核路径，默认后者为 `/usr/bin/trojan/trojan`。自定义目标路径时，安装命令和管理服务需使用同一配置。
+
+安装前先调用 `-user-routing-capabilities`，要求返回 `{"user_routing":1}`，校验失败时保留原文件且不重启服务。已有服务端 JSON 配置不会被更新覆盖。所有管理端部署方式在启动时也会校验内核能力，拒绝不支持该能力的内核。
+
+`TROJAN_LOCAL_MODE=1` 使用已指定的本地二开内核，网页“更新”会返回明确错误；本地开发应编译并替换 `TROJAN_CORE_BIN` 对应文件。生产服务的安装和更新仍需要服务器上的相应权限。
