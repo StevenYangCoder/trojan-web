@@ -1,50 +1,80 @@
 <template>
-  <div>
-    <el-form :inline="true" label-width="80px">
-    <el-form-item>
-        <el-button-group>
-            <el-button type="primary" :icon="Refresh" @click="refresh()">{{ textShow($t('refresh')) }}</el-button>
-            <el-button type="primary" :icon="Plus" @click="commonType=2;userInfo.username='';userInfo.password='';userVisible=true" v-if="isAdmin">{{ textShow($t('add')) }}</el-button>
-            <el-button type="primary" :icon="RefreshLeft" @click="copySelection=multipleSelection;patchButton=true;commonType=1;confirmVisible=true" v-if="isAdmin">{{ textShow($t('user.reset')) }}</el-button>
-            <el-button type="primary" :icon="Scissor" @click="copySelection=multipleSelection;patchButton=true;quotaVisible=true" v-if="isAdmin">{{ textShow($t('user.limitData')) }}</el-button>
-            <el-button type="danger" :icon="Delete" @click="copySelection=multipleSelection;patchButton=true;commonType=0;confirmVisible=true" v-if="isAdmin">{{ textShow($t('delete')) }}</el-button>
-        </el-button-group>
-    </el-form-item>
-    </el-form>
+  <div class="users-page">
+    <header class="page-head">
+      <h1>{{ $t('route.user') }}</h1>
+      <el-button type="primary" :icon="Plus" @click="commonType=2;userInfo.username='';userInfo.password='';userVisible=true" v-if="isAdmin">{{ $t('console.add') }}</el-button>
+    </header>
+    <UsageStrip :upload="summary.up" :download="summary.down" :total="summary.total">
+      <div><span><el-icon><User /></el-icon>{{ $t('console.users') }}</span><strong>{{ dataList.length }}</strong></div>
+    </UsageStrip>
+    <section class="surface user-directory">
+      <div class="tools">
+        <h2>{{ $t('console.directory') }}</h2>
+        <el-input v-if="isAdmin" v-model="search" clearable :prefix-icon="Search" :placeholder="$t('user.search')" :aria-label="$t('user.search')" />
+        <el-button :icon="Refresh" @click="refresh()">{{ $t('refresh') }}</el-button>
+      </div>
+      <div v-if="isAdmin && multipleSelection.length" class="tools selected-tools">
+        <span>{{ $t('console.selected') }} {{ multipleSelection.length }}</span>
+        <el-button :icon="RefreshLeft" @click="copySelection=multipleSelection;patchButton=true;commonType=1;confirmVisible=true" v-if="isAdmin">{{ $t('user.reset') }}</el-button>
+        <el-button :icon="Scissor" @click="copySelection=multipleSelection;patchButton=true;quotaVisible=true" v-if="isAdmin">{{ $t('user.limitData') }}</el-button>
+        <el-button type="danger" plain :icon="Delete" @click="copySelection=multipleSelection;patchButton=true;commonType=0;confirmVisible=true" v-if="isAdmin">{{ $t('delete') }}</el-button>
+      </div>
     <el-table
-    :data="dataList.filter(data => !search || data.Username.toLowerCase().includes(search.toLowerCase()))" :height="clientHeight" @selection-change="handleSelectionChange" class="tableShow">
+    :data="dataList.filter(data => !search || data.Username.toLowerCase().includes(search.toLowerCase()))" max-height="max(380px, calc(100vh - 350px))" @selection-change="handleSelectionChange" class="tableShow">
         <el-table-column
         type="selection"
-        width="55" v-if="isAdmin">
+        width="44" v-if="isAdmin">
         </el-table-column>
         <el-table-column
         :label="$t('username')"
-        prop="Username"
-        >
+        prop="Username" min-width="146">
+          <template #default="{ row }">
+            <strong class="account"><span aria-hidden="true">{{ row.Username.slice(0,1).toUpperCase() }}</span>{{ row.Username }}</strong>
+          </template>
         </el-table-column>
         <el-table-column
         :label="$t('password')"
-        :formatter="passwordFormatter">
+        min-width="115">
+          <template #default="{ row }">
+            <div class="credential">
+              <span>{{ visibleUser === row ? passwordFormatter(row) : '••••••' }}</span>
+              <el-button text circle :icon="visibleUser === row ? Hide : View"
+                :aria-label="$t(visibleUser === row ? 'console.hide' : 'console.reveal')"
+                @click="visibleUser = visibleUser === row ? null : row" />
+            </div>
+          </template>
         </el-table-column>
         <el-table-column
         :label="$t('user.upload')"
-        :formatter="uploadFormatter" :sort-method="uploadSort" sortable>
+        min-width="108" :sort-method="uploadSort" sortable>
+          <template #default="{ row }">
+            <small class="field-name">{{ $t('user.upload') }}</small>{{ uploadFormatter(row) }}
+          </template>
         </el-table-column>
         <el-table-column
         :label="$t('user.download')"
-        :formatter="downloadFormatter" :sort-method="downloadSort" sortable>
+        min-width="108" :sort-method="downloadSort" sortable>
+          <template #default="{ row }">
+            <small class="field-name">{{ $t('user.download') }}</small>{{ downloadFormatter(row) }}
+          </template>
         </el-table-column>
         <el-table-column
         :label="$t('user.total')"
-        :formatter="totalFormatter" :sort-method="totalSort" sortable>
+        min-width="105" :sort-method="totalSort" sortable>
+          <template #default="{ row }">
+            <small class="field-name">{{ $t('user.total') }}</small>{{ totalFormatter(row) }}
+          </template>
         </el-table-column>
         <el-table-column
-        :label="$t('user.quota')"
-        :formatter="quotaFormatter">
+        :label="$t('user.quota')">
+          <template #default="{ row }">
+            <small class="field-name">{{ $t('user.quota') }}</small>{{ quotaFormatter(row) }}
+          </template>
         </el-table-column>
         <el-table-column
-        :label="$t('user.expiryDate')">
+        min-width="112" :label="$t('user.expiryDate')">
         <template #default="scope">
+            <small class="field-name">{{ $t('user.expiryDate') }}</small>
             <div v-if="scope.row.ExpiryDate === ''">{{ $t('user.unlimit') }}</div>
             <el-popover trigger="hover" placement="top" v-else>
             <p>{{ $t('user.remaining') }}: {{ calculateDay(scope.row.ExpiryDate) }}</p>
@@ -57,17 +87,13 @@
         </template>
         </el-table-column>
         <el-table-column
-        width="170"
+        width="208"
         align="center">
-        <template #header>
-            <el-input
-                v-model="search"
-                :placeholder="$t('user.search')" v-if="isAdmin"/>
-            <div v-if="!isAdmin">{{ $t('user.operate') }}</div>
-        </template>
+        <template #header>{{ $t('user.operate') }}</template>
         <template #default="scope">
+            <el-button link type="primary" @click="$router.push({ name: 'traffic', query: { username: scope.row.Username } })">详情</el-button>
             <el-dropdown>
-                <el-button type="primary" link style="margin-top:2.6px">
+                <el-button type="primary" link>
                     {{ $t('edit') }}
                 </el-button>
                 <template #dropdown>
@@ -86,8 +112,8 @@
                     </el-dropdown-menu>
                 </template>
             </el-dropdown>
-            <el-dropdown style="margin-left:5px">
-                <el-button type="primary" link style="margin-top:2.6px">
+            <el-dropdown>
+                <el-button type="primary" link>
                     {{ $t('share') }}
                 </el-button>
                 <template #dropdown>
@@ -98,12 +124,13 @@
                     </el-dropdown-menu>
                 </template>
             </el-dropdown>
-            <el-button style="margin-left:5px;" v-if="isAdmin" type="primary" link
+            <el-button v-if="isAdmin" type="danger" link
             @click="userItem=scope.row;commonType=0;patchButton=false;confirmVisible=true"
             >{{ $t('delete') }}</el-button>
         </template>
         </el-table-column>
     </el-table>
+    </section>
     <el-dialog :title="commonTitle"  v-model="userVisible" :width="dialogWidth">
         <el-input type="text" v-model="userInfo.username" :placeholder="$root.$t('user.inputUsername')" @keyup.enter="commonType === 2? handleAddUser(): handleUpdateUser()"/>
         <el-input type="text" v-model="userInfo.password" :placeholder="$root.$t('user.inputPassword')" @keyup.enter="commonType === 2? handleAddUser(): handleUpdateUser()"/>
@@ -174,7 +201,8 @@
 
 <script>
 import { userList, addUser, delUser, updateUser, setExpire, cancelExpire } from '@/api/user'
-import { Refresh, Plus, RefreshLeft, Scissor, Delete } from '@element-plus/icons-vue'
+import UsageStrip from '@/components/UsageStrip.vue'
+import { User, View, Hide, Search, Refresh, Plus, RefreshLeft, Scissor, Delete } from '@element-plus/icons-vue'
 import { setQuota, cleanData } from '@/api/data'
 import { setDomain, restart } from '@/api/trojan'
 import { readablizeBytes, isValidIP, base64Encode, base64Decode } from '@/utils/common'
@@ -184,9 +212,10 @@ import dayjs from 'dayjs'
 import { apiURL } from '@/utils/endpoints.mjs'
 
 export default {
+    components: { User, UsageStrip },
     setup() {
         return {
-            Refresh,
+            Search, View, Hide, Refresh,
             Plus,
             RefreshLeft,
             Scissor,
@@ -202,7 +231,7 @@ export default {
             dataList: [],
             multipleSelection: [],
             copySelection: [],
-            clientHeight: 0,
+            visibleUser: null,
             userVisible: false,
             confirmVisible: false,
             quotaVisible: false,
@@ -253,6 +282,11 @@ export default {
         }
     },
     computed: {
+        summary() {
+            const up = this.dataList.reduce((sum, row) => sum + Number(row.Upload), 0)
+            const down = this.dataList.reduce((sum, row) => sum + Number(row.Download), 0)
+            return { up: readablizeBytes(up), down: readablizeBytes(down), total: readablizeBytes(up + down) }
+        },
         ...mapState(['dialogWidth', 'isAdmin']),
         commonTitle: function() {
             let text = ''
@@ -304,12 +338,6 @@ export default {
     },
     created() {
         this.refresh()
-        this.clientHeight = document.body.clientHeight - 120
-    },
-    mounted() {
-        window.onresize = () => {
-            this.clientHeight = document.body.clientHeight - 120
-        }
     },
     methods: {
         openRouting(user) {
@@ -373,13 +401,6 @@ export default {
             this.userInfo.password = base64Decode(this.userItem.Password)
             this.commonType = 3
             this.userVisible = true
-        },
-        textShow(text) {
-            if (this.dialogWidth === '80%') {
-                return ''
-            } else {
-                return text
-            }
         },
         closeQRCode() {
             this.$refs.qrcode.innerHTML = ''
@@ -578,6 +599,7 @@ export default {
             this.refresh()
         },
         refresh() {
+            this.visibleUser = null
             this.dataList = []
             this.domain = ''
             this.getUserList()
@@ -622,15 +644,5 @@ export default {
     margin: 0 auto;
     width: 200px;
     overflow-wrap: anywhere;
-}
-.tableShow {
-    ::-webkit-scrollbar {
-        display: none;
-    }
-    &:hover {
-        ::-webkit-scrollbar {
-            display: inline;
-        }
-    }
 }
 </style>

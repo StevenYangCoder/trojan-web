@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/syndtr/goleveldb/leveldb"
 	"trojan/core"
+	"trojan/internal/trafficstats"
 )
 
 // initializeAdmin 仅在尚未初始化时保存管理员，禁止覆盖已有账号或密钥。
@@ -97,6 +98,9 @@ func initializeServer(ctx context.Context, checkOnly, allowEmpty bool, password 
 	}
 	if checkOnly {
 		return nil
+	}
+	if err = (trafficstats.Store{DB: db}).Ensure(ctx); err != nil {
+		return err
 	}
 	return initializeAdmin(password, core.GetValue, core.SetValue)
 }

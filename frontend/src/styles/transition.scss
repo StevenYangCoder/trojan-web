@@ -14,7 +14,7 @@
 /* fade-transform */
 .fade-transform-leave-active,
 .fade-transform-enter-active {
-  transition: all .5s;
+  transition: opacity .14s ease-out;
 }
 
 .fade-transform-enter {
@@ -24,13 +24,13 @@
 
 .fade-transform-leave-to {
   opacity: 0;
-  transform: translateX(30px);
+  transform: none;
 }
 
 /* breadcrumb transition */
 .breadcrumb-enter-active,
 .breadcrumb-leave-active {
-  transition: all .5s;
+  transition: opacity .14s ease-out;
 }
 
 .breadcrumb-enter,
@@ -40,7 +40,7 @@
 }
 
 .breadcrumb-move {
-  transition: all .5s;
+  transition: opacity .14s ease-out;
 }
 
 .breadcrumb-leave-active {

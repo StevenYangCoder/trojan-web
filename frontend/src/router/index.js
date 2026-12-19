@@ -30,17 +30,6 @@ import Layout from '@/views/layout'
  */
 export const constantRoutes = [
     {
-        path: '/login',
-        component: () => import('@/views/login/login'),
-        hidden: true
-    },
-    {
-        path: '/register',
-        component: () => import('@/views/login/register'),
-        hidden: true
-    },
-
-    {
         path: '/404',
         component: () => import('@/views/errorPage/404'),
         hidden: true
@@ -80,6 +69,13 @@ export const constantRoutes = [
                 name: 'user',
                 component: () => import('@/views/user/index'),
                 meta: { title: 'user', icon: 'user', breadcrumb: false }
+            },
+            {
+                path: 'detail',
+                name: 'traffic',
+                hidden: true,
+                component: () => import('@/views/traffic/index.vue'),
+                meta: { title: 'traffic', activeMenu: '/user/' }
             },
             {
                 path: 'routing',

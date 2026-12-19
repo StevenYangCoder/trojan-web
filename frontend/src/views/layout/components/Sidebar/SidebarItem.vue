@@ -3,7 +3,7 @@
     <template v-if="hasOneShowingChild(item.children,item) && (!onlyOneChild.children||onlyOneChild.noShowingChildren)&&!item.alwaysShow">
       <app-link v-if="onlyOneChild.meta" :to="resolvePath(onlyOneChild.path)">
         <el-menu-item :index="resolvePath(onlyOneChild.path)" :class="{'submenu-title-noDropdown':!isNest}">
-            <svg-icon :icon-class="onlyOneChild.meta.icon"/>
+            <el-icon><component :is="icons[onlyOneChild.meta.title]" /></el-icon>
             <template #title>{{ generateTitle(onlyOneChild.meta.title) }}</template>
         </el-menu-item>
       </app-link>
@@ -13,10 +13,12 @@
 
 <script>
 import { isExternal } from '@/utils/common'
+import { Grid, Monitor, User } from '@element-plus/icons-vue'
 import AppLink from './Link'
 
 export default {
     name: 'SidebarItem',
+    setup: () => ({ icons: { dashboard: Grid, trojan: Monitor, user: User } }),
     components: { AppLink },
     props: {
     // route object

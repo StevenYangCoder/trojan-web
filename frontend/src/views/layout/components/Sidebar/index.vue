@@ -1,13 +1,14 @@
 <template>
-  <div :class="{'has-logo':false}">
+  <div class="has-logo">
+    <span class="sidebar-title">{{ $store.state.docTitle || $t('console.title') }}</span>
     <el-scrollbar wrap-class="scrollbar-wrapper">
       <el-menu
         :default-active="activeMenu"
         :collapse="isCollapse"
-        background-color="#304156"
+        background-color="#13161d"
         text-color="#bfcbd9"
         :unique-opened="false"
-        active-text-color="#409EFF"
+        active-text-color="#a7c3ff"
         :collapse-transition="false"
         mode="vertical"
       >
@@ -37,7 +38,7 @@ export default {
             if (meta.activeMenu) {
                 return meta.activeMenu
             }
-            return path
+            return ['/user', '/trojan'].includes(path) ? path + '/' : path
         },
         isCollapse() {
             return !this.sidebar.opened

@@ -14,11 +14,7 @@ import (
 	"trojan/web/controller"
 )
 
-var (
-	identityKey    = "id"
-	authMiddleware *jwt.GinJWTMiddleware
-	err            error
-)
+const identityKey = "id"
 
 // Login auth用户验证结构体
 type Login struct {
@@ -40,14 +36,22 @@ func getSecretKey() string {
 	return sk
 }
 
-func jwtInit(timeout int) {
-	authMiddleware, err = jwt.New(&jwt.GinJWTMiddleware{
-		Realm:       "trojan-manager",
-		Key:         []byte(getSecretKey()),
-		Timeout:     time.Minute * time.Duration(timeout),
-		MaxRefresh:  time.Minute * time.Duration(timeout),
-		IdentityKey: identityKey,
-		SendCookie:  true,
+// sessionError 统一认证失败响应，不返回内部错误或服务名称。
+func sessionError(c *gin.Context, code int) {
+	c.Header("WWW-Authenticate", "JWT realm=session")
+	c.AbortWithStatusJSON(code, gin.H{"code": code, "message": "Unauthorized"})
+}
+
+// newSession 使用指定密钥验证会话，避免不同实例共享认证中间件。
+func newSession(timeout int, secret string) *jwt.GinJWTMiddleware {
+	authMiddleware, err := jwt.New(&jwt.GinJWTMiddleware{
+		Realm:          "session",
+		Key:            []byte(secret),
+		Timeout:        time.Minute * time.Duration(timeout),
+		MaxRefresh:     time.Minute * time.Duration(timeout),
+		IdentityKey:    identityKey,
+		SendCookie:     true,
+		CookieHTTPOnly: true,
 		PayloadFunc: func(data interface{}) jwt.MapClaims {
 			if v, ok := data.(*Login); ok {
 				return jwt.MapClaims{
@@ -79,9 +83,6 @@ func jwtInit(timeout int) {
 			} else if loginVals.PasswordFormat != "" && loginVals.PasswordFormat != "hash" {
 				return nil, jwt.ErrFailedAuthentication
 			}
-			if err != nil {
-				return nil, err
-			}
 			if userID != "admin" {
 				mysql := core.GetMysql()
 				user := mysql.GetUserByName(userID)
@@ -90,8 +91,9 @@ func jwtInit(timeout int) {
 				}
 				password = user.EncryptPass
 			} else {
-				if password, err = core.GetValue(userID + "_pass"); err != nil {
-					return nil, err
+				var readErr error
+				if password, readErr = core.GetValue(userID + "_pass"); readErr != nil {
+					return nil, jwt.ErrFailedAuthentication
 				}
 			}
 			if password == pass {
@@ -105,11 +107,8 @@ func jwtInit(timeout int) {
 			}
 			return false
 		},
-		Unauthorized: func(c *gin.Context, code int, message string) {
-			c.JSON(code, gin.H{
-				"code":    code,
-				"message": message,
-			})
+		Unauthorized: func(c *gin.Context, code int, _ string) {
+			sessionError(c, code)
 		},
 		TokenLookup:   "header: Authorization, query: token, cookie: jwt",
 		TokenHeadName: "Bearer",
@@ -117,8 +116,9 @@ func jwtInit(timeout int) {
 	})
 
 	if err != nil {
-		fmt.Println("JWT Error:" + err.Error())
+		panic(err)
 	}
+	return authMiddleware
 }
 
 func updateUser(c *gin.Context) {
@@ -178,42 +178,55 @@ func registerAdminWithStore(c *gin.Context, get func(string) (string, error), se
 
 // Auth 权限router
 func Auth(r *gin.Engine, timeout int) *jwt.GinJWTMiddleware {
-	jwtInit(timeout)
+	return registerSessionRoutes(r, newSession(timeout, getSecretKey()), core.GetValue)
+}
 
-	newInstall := gin.H{"code": 201, "message": "No administrator account found inside the database", "data": nil}
+// registerSessionRoutes 分离公开的初始化状态与需要登录的管理资源。
+func registerSessionRoutes(r *gin.Engine, authMiddleware *jwt.GinJWTMiddleware, get func(string) (string, error)) *jwt.GinJWTMiddleware {
+
+	newInstall := gin.H{"code": 201, "message": "Setup required", "data": nil}
 	r.GET("/auth/check", func(c *gin.Context) {
-		result, _ := core.GetValue("admin_pass")
+		result, readErr := get("admin_pass")
+		if readErr != nil && !errors.Is(readErr, leveldb.ErrNotFound) {
+			c.AbortWithStatus(503)
+			return
+		}
 		if result == "" {
 			c.JSON(201, newInstall)
 		} else {
-			title, err := core.GetValue("login_title")
-			if err != nil {
-				title = "trojan 管理平台"
-			}
-			c.JSON(200, gin.H{
-				"code":    200,
-				"message": "success",
-				"data": map[string]string{
-					"title": title,
-				},
-			})
+			c.JSON(200, gin.H{"code": 200, "message": "success", "data": gin.H{"title": "登录"}})
 		}
 	})
+	r.GET("/auth/homepage", publicHome)
 	r.POST("/auth/login", authMiddleware.LoginHandler)
 	r.POST("/auth/register", registerAdmin)
 	authO := r.Group("/auth")
 	authO.Use(authMiddleware.MiddlewareFunc())
 	{
+		// 管理端资源与自定义标题都必须在验证身份后读取。
+		authO.GET("/ui/:asset", privateAsset)
 		authO.GET("/loginUser", func(c *gin.Context) {
-			result, _ := core.GetValue("admin_pass")
+			result, readErr := get("admin_pass")
+			if readErr != nil && !errors.Is(readErr, leveldb.ErrNotFound) {
+				c.AbortWithStatus(503)
+				return
+			}
 			if result == "" {
 				c.JSON(201, newInstall)
 			} else {
+				home, homeErr := readHome(get)
+				if homeErr != nil {
+					c.AbortWithStatus(503)
+					return
+				}
+				title := home.Title
 				c.JSON(200, gin.H{
 					"code":    200,
 					"message": "success",
 					"data": map[string]string{
 						"username": RequestUsername(c),
+						"title":    title,
+						"title_en": home.TitleEN,
 					},
 				})
 			}

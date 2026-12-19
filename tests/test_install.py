@@ -199,30 +199,74 @@ download_verified StevenYangCoder/trojan-web v0.1.0-user-routing.2 package.tar.g
         self.assertEqual((self.work / 'core').read_bytes(), b'core')
         self.assertFalse((self.base / 'outside').exists())
 
-    def test_latest_release_includes_prerelease_but_skips_drafts_and_missing_assets(self):
-        uploaded = lambda name: {'name': name, 'state': 'uploaded'}
-        (self.work / 'metadata').write_text(json.dumps([
-            {'tag_name': 'v9', 'draft': True, 'assets': [uploaded('package'), uploaded('SHA256SUMS')]},
-            {'tag_name': 'v8', 'assets': [uploaded('package')]},
-            {'tag_name': 'v0.1.0-user-routing.2', 'prerelease': True, 'assets': [uploaded('package'), uploaded('SHA256SUMS')]},
-        ]))
-        result = self.run_shell('download() { cp "$TASK_TEMP/metadata" "$2"; }\nresolve_version StevenYangCoder/trojan-web "" package\n')
-        self.assertEqual(result.stdout.strip(), 'v0.1.0-user-routing.2')
+    def release_row(self, tag, preview=False, draft=False, complete=True):
+        names = ['package', 'SHA256SUMS', 'install.sh'] if complete else ['package']
+        return {'tag_name': tag, 'prerelease': preview, 'draft': draft,
+                'assets': [{'name': name, 'state': 'uploaded'} for name in names]}
 
-    def test_latest_release_sorts_publish_time_instead_of_api_or_tag_order(self):
-        assets = [{'name': name, 'state': 'uploaded'} for name in ['package', 'SHA256SUMS']]
-        (self.work / 'metadata').write_text(json.dumps([
-            {'tag_name': 'v0.1.0-user-routing.9', 'published_at': '2026-12-19T15:16:53Z', 'assets': assets},
-            {'tag_name': 'v0.1.0-user-routing.10', 'published_at': '2026-12-19T15:47:20Z', 'assets': assets},
-            {'tag_name': 'v99.0.0', 'published_at': '2026-12-19T16:00:00Z', 'draft': True, 'assets': assets},
-            {'tag_name': 'v0.2.0', 'published_at': '2026-12-19T15:50:00Z', 'assets': assets},
-        ]))
-        result = self.run_shell('download() { cp "$TASK_TEMP/metadata" "$2"; }\nresolve_version StevenYangCoder/trojan-web "" package\n')
-        self.assertEqual(result.stdout.strip(), 'v0.2.0')
+    def selection_candidates(self, rows, menu=False, success=True):
+        (self.work / 'metadata').write_text(json.dumps(rows))
+        return self.run_shell('release_candidates "$TASK_TEMP/metadata" package "" StevenYangCoder/trojan-web '+str(int(menu))+'\n', success=success)
 
-    def test_release_version_requires_three_segments(self):
+    def test_default_latest_complete_stable_ignores_preview_draft_and_missing_assets(self):
+        rows = [self.release_row('v9.0.0', draft=True), self.release_row('v8.0.0', complete=False),
+                self.release_row('v2.0.0-dev.1', preview=True), self.release_row('v1.0.0')]
+        self.assertEqual(self.selection_candidates(rows).stdout.strip(), 'v1.0.0')
+
+    def test_latest_stable_uses_numeric_semver_instead_of_api_or_lexical_order(self):
+        rows = [self.release_row('v1.9.0'), self.release_row('v1.10.0'), self.release_row('v1.2.0')]
+        rows[0]['published_at'] = '2026-12-20T00:00:00Z'
+        self.assertEqual(self.selection_candidates(rows).stdout.strip(), 'v1.10.0')
+
+    def test_preview_menu_only_contains_versions_above_latest_complete_stable(self):
+        rows = [self.release_row('v1.2.0'), self.release_row('v1.3.0', complete=False),
+                self.release_row('v1.1.0-dev.9', preview=True), self.release_row('v1.2.0-dev.10', preview=True),
+                self.release_row('v1.2.1-dev.1', preview=True), self.release_row('v1.3.0-dev.9', preview=True),
+                self.release_row('v1.3.0-dev.10', preview=True), self.release_row('v1.4.0-dev.1', preview=True, draft=True),
+                self.release_row('v1.5.0-dev.1', preview=True, complete=False), self.release_row('v9.0.0-dev.1')]
+        tags = [line.split('|')[0] for line in self.selection_candidates(rows, menu=True).stdout.splitlines()]
+        self.assertEqual(tags, ['v1.2.0', 'v1.3.0-dev.10', 'v1.3.0-dev.9', 'v1.2.1-dev.1'])
+
+    def test_no_stable_does_not_implicitly_install_preview(self):
+        self.selection_candidates([self.release_row('v2.0.0-dev.1', preview=True)], success=False)
+
+    def test_explicit_historical_version_remains_available_and_exact(self):
+        (self.work / 'metadata').write_text(json.dumps(self.release_row('v0.1.0-user-routing.10', preview=True)))
+        result = self.run_shell('release_candidates "$TASK_TEMP/metadata" package v0.1.0-user-routing.10 StevenYangCoder/trojan-web\n')
+        self.assertEqual(result.stdout.strip(), 'v0.1.0-user-routing.10')
+        self.run_shell('release_candidates "$TASK_TEMP/metadata" package v0.1.0-user-routing.9 StevenYangCoder/trojan-web\n', success=False)
+
+    def test_interactive_selection_defaults_stable_and_can_choose_newer_preview(self):
+        rows = [self.release_row('v1.0.0'), self.release_row('v1.1.0-dev.1', preview=True)]
+        (self.work / 'metadata').write_text(json.dumps(rows))
+        script = """SELECT_VERSION=1
+download() { cp "$TASK_TEMP/metadata" "$2"; }
+prompt() { printf -v "$1" '%s' "$TEST_SELECTION"; }
+resolve_version StevenYangCoder/trojan-web "" package 2>"$TASK_TEMP/menu"
+"""
+        for choice, expected in [('1','v1.0.0'),('2','v1.1.0-dev.1')]:
+            self.env['TEST_SELECTION'] = choice
+            self.assertEqual(self.run_shell(script).stdout.strip(), expected)
+        self.env['TEST_SELECTION'] = '3'
+        self.run_shell(script, success=False)
+
+    def test_pagination_finds_stable_after_full_page_of_previews(self):
+        (self.work / 'page1').write_text(json.dumps([self.release_row('v2.0.0-dev.'+str(i+1), preview=True) for i in range(100)]))
+        (self.work / 'page2').write_text(json.dumps([self.release_row('v1.0.0')]))
+        script = """download() {
+case "$1" in
+*'&page=1') cp "$TASK_TEMP/page1" "$2" ;;
+*'&page=2') cp "$TASK_TEMP/page2" "$2" ;;
+*) return 1 ;;
+esac
+}
+resolve_version StevenYangCoder/trojan-web "" package
+"""
+        self.assertEqual(self.run_shell(script).stdout.strip(), 'v1.0.0')
+
+    def test_release_version_accepts_stable_and_dev_preview(self):
         script = REPO / 'scripts/validate-release-version.py'
-        for value in ['v1.2.3', 'v0.2.0', 'v10.23.16']:
+        for value in ['v1.2.3', 'v0.2.0', 'v10.23.16', 'v1.3.0-dev.1']:
             result = subprocess.run(['python3', str(script), value], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), value)

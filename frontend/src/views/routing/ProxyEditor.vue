@@ -74,6 +74,6 @@ async function save() {
 
 <style scoped>
 .proxy-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-.hint { font-size: 12px; color: #606266; line-height: 1.6; }
+.hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
 @media (max-width: 480px) { .proxy-fields { grid-template-columns: minmax(0, 1fr); gap: 0; } }
 </style>

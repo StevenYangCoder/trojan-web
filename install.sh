@@ -26,6 +26,7 @@ FALLBACK_PORT=''
 FALLBACK_ENABLED=''
 NON_INTERACTIVE=0
 NO_START=0
+SELECT_VERSION=0
 
 # set_paths 为真实安装和隔离测试生成同一组路径，生产入口始终使用系统根目录。
 set_paths() {
@@ -49,14 +50,15 @@ usage() {
     cat <<'HELP'
 用法：bash install.sh [install|update|check] [选项]
 不指定操作时自动安装或更新。仅支持 Linux systemd，AMD64/ARM64。
-  --version TAG                 管理端版本，默认最新可用 Release（包括预发布）
-  --core-version TAG            二开内核版本，默认最新可用 Release
+  --version TAG                 管理端版本，默认最新完整正式版
+  --core-version TAG            二开内核版本，默认最新完整正式版
   --config FILE                 首次安装导入现有服务器 JSON，不用于覆盖更新配置
   --admin-password-file FILE    首次管理员密码文件，必须仅当前用户可读
   --bind IP                     Web 监听 IP，首次默认 127.0.0.1
   --port PORT                   Web 端口，首次默认 8080
   --fallback-port PORT          本机固定回落页面端口，首次默认 18080
   --mode bundled|api            内嵌前端或纯后端，默认 bundled
+  --select-version              交互选择：默认正式版，仅展示更新的完整预发布版
   --non-interactive             禁止提示，首次安装必须提供配置和管理员密码文件
   --no-fallback                  不新增固定回落服务，保留已有回落端口
   --no-start                    安装文件及服务但不启动，已有服务会恢复原启用状态
@@ -83,6 +85,7 @@ parse_args() {
                     --bind) WEB_BIND="$2" ;; --port) WEB_PORT="$2" ;; --mode) WEB_MODE="$2" ;; --fallback-port) FALLBACK_PORT="$2" ;;
                 esac
                 shift 2 ;;
+            --select-version) SELECT_VERSION=1; shift ;;
             --non-interactive) NON_INTERACTIVE=1; shift ;;
             --no-fallback) FALLBACK_ENABLED=false; shift ;;
             --no-start) NO_START=1; shift ;;
@@ -117,29 +120,85 @@ download() {
         --connect-timeout 10 --max-time 300 --retry 2 "$1" -o "$2"
 }
 
-# resolve_version 从二开仓库选择有制品的非草稿发行版，支持当前预发布版本。
+# release_candidates 只从当前架构和模式所需制品完整的 Release 中选择，默认稳定版。
+release_candidates() {
+    local metadata="$1" name="$2" requested="$3" repository="$4" menu="${5:-0}"
+    python3 - "$metadata" "$name" "$requested" "$repository" "$menu" <<'PYSELECT'
+import json,re,sys
+rows=json.load(open(sys.argv[1]))
+if isinstance(rows,dict):rows=[rows]
+required={sys.argv[2],'SHA256SUMS'}
+if sys.argv[4].endswith('/trojan-web'):required.add('install.sh')
+def complete(row):
+    return not row.get('draft') and required<={a['name'] for a in row.get('assets',[]) if a.get('state')=='uploaded'}
+def key(tag):
+    match=re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-dev\.([1-9][0-9]*))?',tag)
+    if not match:return None
+    a,b,c,n=match.groups()
+    return int(a),int(b),int(c),int(n is None),int(n or 0)
+requested=sys.argv[3]
+if requested:
+    # 显式版本用于手动选择和历史回滚，仍要求精确匹配且制品齐全。
+    if not any(r.get('tag_name')==requested and complete(r) for r in rows):
+        raise SystemExit('指定版本不存在、仍为草稿或缺少安装制品，不会回退其他版本。')
+    print(requested)
+else:
+    stable=[r for r in rows if complete(r) and not r.get('prerelease') and (key(r.get('tag_name','')) or (0,0,0,0,0))[3]==1]
+    if not stable:raise SystemExit('未找到完整正式版，不自动安装预发布版；可使用 --version/--core-version 指定已知版本。')
+    latest=max(stable,key=lambda r:(key(r['tag_name']),r.get('published_at') or ''))
+    if sys.argv[5]!='1':print(latest['tag_name'])
+    else:
+        print(latest['tag_name']+'|正式版（默认）')
+        previews=[r for r in rows if complete(r) and r.get('prerelease') and key(r.get('tag_name','')) is not None and key(r['tag_name'])[3]==0 and key(r['tag_name'])>key(latest['tag_name'])]
+        for row in sorted(previews,key=lambda r:key(r['tag_name']),reverse=True):
+            print(row['tag_name']+'|预发布版')
+PYSELECT
+}
+
+# choose_release 展示经过筛选的版本列表，回车保留默认正式版。
+choose_release() {
+    local repository="$1" candidates="$2" tag label answer index=0
+    local versions=()
+    [[ "$NON_INTERACTIVE" == 0 ]] || die '--select-version 不能与 --non-interactive 同时使用'
+    echo "请选择 $repository 版本：" >&2
+    while IFS='|' read -r tag label; do
+        versions[$index]="$tag"
+        index=$((index+1))
+        echo "  $index) $tag — $label" >&2
+    done <<< "$candidates"
+    prompt answer '版本编号' 1
+    [[ "$answer" =~ ^[1-9][0-9]*$ && ${#answer} -le 5 ]] || die '版本编号无效'
+    [[ "$answer" -le "$index" ]] || die '版本编号超出范围'
+    printf '%s\n' "${versions[$((answer-1))]}"
+}
+
+# resolve_version 拉取完整 Release 列表，默认不考虑预发布；仅显式选择时显示合格候选。
 resolve_version() {
-    local repository="$1" requested="$2" name="$3" metadata
+    local repository="$1" requested="$2" name="$3" metadata page count candidates
     metadata="$TASK_TEMP/${repository##*/}-release.json"
     if [[ -n "$requested" ]]; then
         [[ "$requested" =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || die '版本号格式无效'
         download "https://api.github.com/repos/$repository/releases/tags/$requested" "$metadata"
     else
-        download "https://api.github.com/repos/$repository/releases?per_page=30" "$metadata"
+        # 遍历分页，避免大量预发布占满首页而漏掉最新完整正式版。
+        printf '[]\n' > "$metadata"
+        page=1
+        while :; do
+            download "https://api.github.com/repos/$repository/releases?per_page=100&page=$page" "$metadata.page"
+            count="$(python3 - "$metadata" "$metadata.page" <<'PYMERGE'
+import json,pathlib,sys
+path=pathlib.Path(sys.argv[1]);rows=json.loads(path.read_text());page=json.load(open(sys.argv[2]))
+if not isinstance(page,list):raise SystemExit('Release 列表响应无效')
+path.write_text(json.dumps(rows+page));print(len(page))
+PYMERGE
+)"
+            [[ "$count" == 100 ]] || break
+            page=$((page+1))
+            [[ "$page" -le 100 ]] || die 'Release 数量过多，请显式指定版本'
+        done
     fi
-    python3 - "$metadata" "$name" <<'PY'
-import json,re,sys
-releases=json.load(open(sys.argv[1]))
-if isinstance(releases,dict):releases=[releases]
-# GitHub 返回顺序不保证按发布时间排列，必须显式排序，避免 .9 遮蔽 .10。
-releases.sort(key=lambda item: (item.get('published_at') or item.get('created_at') or '', int(item.get('id') or 0)), reverse=True)
-for release in releases:
-    names={asset['name'] for asset in release.get('assets',[]) if asset.get('state')=='uploaded'}
-    tag=release.get('tag_name','')
-    if not release.get('draft') and {sys.argv[2],'SHA256SUMS'}<=names and re.fullmatch(r'v[0-9][A-Za-z0-9._-]*',tag):
-        print(tag);break
-else:raise SystemExit('未找到包含所需制品和 SHA256SUMS 的二开 Release，不会回退到上游。')
-PY
+    candidates="$(release_candidates "$metadata" "$name" "$requested" "$repository" "$SELECT_VERSION")" || return $?
+    if [[ "$SELECT_VERSION" == 1 && -z "$requested" ]]; then choose_release "$repository" "$candidates"; else printf '%s\n' "$candidates"; fi
 }
 
 # download_verified 在解压和执行前验证文件的 SHA-256，拒绝缺项或重复条目。
@@ -475,6 +534,7 @@ PY
 # main 串行完成下载、校验、初始化和可回滚部署。
 main() {
     parse_args "$@"
+    [[ "$SELECT_VERSION" == 0 || "$NON_INTERACTIVE" == 0 ]] || die '--select-version 不能与 --non-interactive 同时使用'
     [[ "$(uname -s)" == Linux ]] || die '仅支持 Linux systemd 服务器'
     [[ "$(id -u)" == 0 ]] || die '请使用 root 或 sudo 运行'
     command -v systemctl >/dev/null 2>&1 || die '需要 systemd'

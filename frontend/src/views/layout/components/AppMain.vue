@@ -1,5 +1,6 @@
 <template>
   <section class="app-main">
+    <Breadcrumb v-if="$route.meta.activeMenu && $store.state.app.device !== 'mobile'" class="nested-path" />
       <router-view v-slot="{ Component }">
       <transition appear name="fade-transform" mode="out-in">
           <component :is="Component" :key="key" />
@@ -9,7 +10,9 @@
 </template>
 
 <script>
+import Breadcrumb from '@/components/Breadcrumb'
 export default {
+    components: { Breadcrumb },
     name: 'AppMain',
     computed: {
         key() {
@@ -21,10 +24,11 @@ export default {
 
 <style lang="scss" scoped>
 .app-main {
-    transition: margin-left 0.25s;
     position: relative;
     box-sizing: border-box;
     overflow: hidden;
-    padding: 60px 20px 5px 20px;
+    padding: 100px clamp(16px, 3.6vw, 58px) 40px;
+    max-width: 1500px;
+    margin: auto;
 }
 </style>

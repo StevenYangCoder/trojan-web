@@ -1,6 +1,6 @@
 <template>
   <div class="app-container routing-page" v-loading="state.loading">
-    <header class="routing-header"><div><h1>出站与路由</h1><p>为不同目标选择出口，按顺序匹配 Clash 风格规则。</p></div><div><el-button :disabled="state.busy" @click="router.push('/user')">返回用户管理</el-button><el-button :disabled="state.busy || !state.username" @click="reload">重新加载</el-button></div></header>
+    <header class="routing-header"><div><h1>{{ $t('route.routing') }}</h1><p>为不同目标选择出口，按顺序匹配 Clash 风格规则。</p></div><div><el-button :disabled="state.busy" @click="router.push('/user')">返回用户管理</el-button><el-button :disabled="state.busy || !state.username" @click="reload">重新加载</el-button></div></header>
     <div class="settings-bar">
       <el-tag :type="state.pending ? 'warning' : 'success'">{{ state.busy ? '正在保存并生效…' : state.pending ? '旧草稿将在下次修改时应用' : '设置已生效' }}</el-tag>
       <el-tag v-if="state.username" type="info">用户：{{ state.username }}</el-tag>
@@ -11,7 +11,7 @@
     <el-empty v-if="!state.username && !state.loading" description="暂无代理用户，请先通过用户管理创建账号。" />
     <el-form v-if="state.loaded" :disabled="state.busy || !state.session.hot_reload_supported" label-position="top">
       <el-card shadow="never">
-        <template #header><div class="panel-header"><h2>出站节点 <small>{{ state.policy.proxies.length }}</small></h2><el-button :disabled="state.policy.proxies.length >= 64" @click="edit(-1)">添加节点</el-button></div></template>
+        <template #header><div class="panel-header"><h2>出站节点 <small>{{ state.policy.proxies.length }}</small></h2><el-button type="primary" :disabled="state.policy.proxies.length >= 64" @click="edit(-1)">添加节点</el-button></div></template>
         <el-table v-if="state.policy.proxies.length" :data="state.policy.proxies">
           <el-table-column prop="name" label="名称" min-width="100" />
           <el-table-column label="代理地址" min-width="180"><template #default="{ row }"><code>{{ row.server }}:{{ row.port }}</code></template></el-table-column>
@@ -45,11 +45,11 @@ onMounted(initialize)
 </script>
 
 <style scoped>
-.routing-page { max-width: 1280px; }
+
 .routing-header, .panel-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .routing-header { margin-bottom: 24px; } h1 { font-size: 24px; margin: 0 0 8px; } h2 { margin: 0; font-size: 17px; }
-.routing-header p, .routing-note { color: #606266; font-size: 13px; line-height: 1.7; }
+.routing-header p, .routing-note { color: var(--muted); font-size: 13px; line-height: 1.7; }
 .settings-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-.settings-bar .el-select { width: 200px; } .el-card, .el-alert { margin-bottom: 20px; } small { color: #909399; margin-left: 8px; }
-@media (max-width: 600px) { .routing-header { flex-direction: column; align-items: flex-start; } .routing-page { padding: 16px; } }
+.settings-bar .el-select { width: 200px; } .el-card, .el-alert { margin-bottom: 20px; } small { color: var(--muted); margin-left: 8px; }
+@media (max-width: 600px) { .routing-header { flex-direction: column; align-items: flex-start; }  }
 </style>

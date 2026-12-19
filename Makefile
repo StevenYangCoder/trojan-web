@@ -8,13 +8,13 @@ build: frontend
 	mkdir -p build
 	go build -tags webui -o build/trojan .
 
-backend:
+backend: frontend
 	mkdir -p build
-	go build -o build/trojan-api .
+	go build -tags privateui -o build/trojan-api .
 
 test:
 	go test ./...
 	npm --prefix frontend test
 
 clean:
-	rm -rf build frontend/dist web/templates
+	rm -rf build frontend/dist frontend/private-dist web/templates

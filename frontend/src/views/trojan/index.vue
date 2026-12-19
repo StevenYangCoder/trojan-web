@@ -1,12 +1,13 @@
 <template>
-  <div :style="mainStyle">
-    <el-form :inline="true" style="margin-top: 15px">
+  <div class="logs-page">
+    <header class="page-head"><h1>{{ $t('route.trojan') }}</h1></header>
+    <el-form :inline="true" class="log-tools surface">
         <el-form-item>
             <el-button-group>
                 <el-button type="primary" :icon="Refresh" @click="update()">{{ textShow($t('update')) }}</el-button>
-                <el-button type="primary" :icon="VideoPlay" @click="start()">{{ textShow($t('start')) }}</el-button>
-                <el-button type="primary" :icon="VideoPause" @click="stop()">{{ textShow($t('stop')) }}</el-button>
-                <el-button type="primary" :icon="RefreshRight" @click="restart()">{{ textShow($t('restart')) }}</el-button>
+                <el-button  :icon="VideoPlay" @click="start()">{{ textShow($t('start')) }}</el-button>
+                <el-button  :icon="VideoPause" @click="stop()">{{ textShow($t('stop')) }}</el-button>
+                <el-button :icon="RefreshRight" @click="restart()">{{ textShow($t('restart')) }}</el-button>
             </el-button-group>
         </el-form-item>
         <el-form-item :label="$t('loglevel')">
@@ -33,7 +34,8 @@
             <el-switch v-model="isFollow"></el-switch>
         </el-form-item>
     </el-form>
-    <textarea id="logshow" readonly="readonly" class="el-textarea__inner"></textarea>
+    <h2>{{ $t('console.logs') }}</h2>
+    <textarea :aria-label="$t('console.logs')" id="logshow" readonly="readonly" class="el-textarea__inner"></textarea>
   </div>
 </template>
 
@@ -59,9 +61,6 @@ export default {
             ws: null,
             scrollHeight: 0,
             fontSize: 13,
-            mainStyle: {
-                height: 0
-            },
             loglevelOptions: [
                 {
                     label: 'ALL',
@@ -114,10 +113,6 @@ export default {
     },
     mounted() {
         this.$store.commit('SET_NOERROR', true)
-        this.mainStyle.height = (document.body.clientHeight - 85) + 'px'
-        window.onresize = () => {
-            this.mainStyle.height = (document.body.clientHeight - 85) + 'px'
-        }
         const textarea = document.getElementById('logshow')
         // 监听这个dom的scroll事件
         textarea.addEventListener('scroll', () => {
@@ -286,15 +281,3 @@ export default {
     }
 }
 </script>
-
-<style lang="scss" scoped>
-#logshow {
-    width: 100%;
-    height: 92%;
-    padding: 10px;
-    background-color: black;
-    color:white;
-    font-size: 13px;
-    cursor: auto;
-}
-</style>
