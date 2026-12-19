@@ -1,5 +1,7 @@
 # 一键安装和更新
 
+旧 Jrohy 安装的保留数据库接管流程见 [旧版迁移](migration.md)。
+
 支持使用 systemd 的 Linux AMD64 / ARM64 服务器。管理端和内核均从 `StevenYangCoder` 的二开仓库 Releases 下载，支持当前的预发布制品，不会回退到上游。
 
 ## 一键安装
@@ -13,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/inst
 首次运行会提示输入：
 
 - 已有 TLS 证书和私钥的绝对路径、代理域名及代理端口。
-- 已存在的 MySQL 数据库地址、库名和账号密码。脚本不安装数据库，也不删除、重建数据库；首次初始化仅在需要时创建 `users` 表。
+- 已存在的 MySQL 数据库地址、库名和账号密码。脚本不安装数据库，也不删除、重建数据库；首次初始化仅在表不存在时创建 `users` 表；已有表只做字段查询，不执行建表、改表或用户记录更新。
 - 管理员 `admin` 的密码，至少 12 字节，不回显、不进入命令行参数或安装日志。
 
 脚本先下载并校验管理端、二开内核和安装脚本的 SHA-256，再校验证书、MySQL 连接和内核的 `user_routing=1` 能力。全部通过后注册 `trojan-fallback.service`、`trojan.service` 和 `trojan-web.service` 并启动。
@@ -110,4 +112,4 @@ systemctl status trojan-fallback trojan trojan-web
 journalctl -u trojan-fallback -u trojan -u trojan-web -n 100 --no-pager
 ```
 
-手动初始化命令 `trojan init --check` 只验证证书和数据库连接，不写入管理员或表。`trojan init --admin-password-stdin` 用于安装时初始化，不覆盖已有管理员。
+手动初始化命令 `trojan init --check` 只验证证书、数据库连接和历史用户必需字段，不写入管理员或表。`trojan init --admin-password-stdin` 用于安装时初始化，不覆盖已有管理员。

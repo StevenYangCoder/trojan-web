@@ -228,6 +228,60 @@ prepare_config
         self.assertEqual(config['remote_port'], 18080)
         self.assertEqual(config['mysql']['password'], self.env['TEST_PASSWORD'])
 
+    def test_migration_cleanup_preserves_database_directories_config_and_admin(self):
+        self.old_install()
+        mysql_directory = self.root / 'home/mariadb'
+        mysql_directory.mkdir(parents=True)
+        (mysql_directory / 'db-data').write_bytes(b'never-delete-mysql')
+        dropin = self.root / 'etc/systemd/system/trojan.service.d'
+        dropin.mkdir()
+        (dropin / 'legacy.conf').write_text('legacy override')
+        self.env['MIGRATION'] = str(REPO / 'migrate.sh')
+        self.run_shell('''source "$MIGRATION"
+backup_files
+migration_clean_old_files
+''')
+        self.assertFalse((self.root / 'usr/local/bin/trojan').exists())
+        self.assertFalse(dropin.exists())
+        self.assertEqual((self.root / 'usr/local/etc/trojan/config.json').read_bytes(), self.old['usr/local/etc/trojan/config.json'])
+        self.assertEqual((self.root / 'var/lib/trojan-manager/state').read_bytes(), b'keep-admin-and-jwt')
+        self.assertEqual((mysql_directory / 'db-data').read_bytes(), b'never-delete-mysql')
+
+    def test_failed_migration_restores_legacy_install_and_dropins(self):
+        self.old_install()
+        self.env['MIGRATION'] = str(REPO / 'migrate.sh')
+        dropin = self.root / 'etc/systemd/system/trojan.service.d'
+        dropin.mkdir()
+        (dropin / 'legacy.conf').write_text('legacy override')
+        (self.work / 'retained-config.json').write_bytes(self.old['usr/local/etc/trojan/config.json'])
+        self.run_shell('''source "$MIGRATION"
+MIG_TEMP="$TASK_TEMP"
+MIG_SOURCE_DATA="$DATA_DIR"
+trap migration_cleanup EXIT
+migration_execute() { return 1; }
+migration_apply
+''', success=False)
+        for name, expected in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), expected, name)
+        self.assertEqual((dropin / 'legacy.conf').read_text(), 'legacy override')
+
+    def test_migration_identifies_db_alias_without_printing_password(self):
+        source = self.work / 'old-config.json'
+        source.write_text(json.dumps({'mysql': {'enabled': True, 'db': 'original_database', 'server_addr': 'db.example.com', 'server_port': 3306, 'username': 'old_user', 'password': 'private-never-print'}, 'local_port': 443, 'ssl': {'cert': '/cert.pem', 'key': '/key.pem'}}))
+        self.env['MIGRATION'] = str(REPO / 'migrate.sh')
+        self.env['OLD_CONFIG'] = str(source)
+        result = self.run_shell('''source "$MIGRATION"
+MIG_TEMP="$TASK_TEMP"
+MIG_SOURCE_CONFIG="$OLD_CONFIG"
+migration_config
+''')
+        self.assertIn('original_database', result.stdout)
+        self.assertNotIn('private-never-print', result.stdout + result.stderr)
+        retained = json.loads((self.work / 'retained-config.json').read_text())
+        self.assertEqual(retained['mysql']['database'], 'original_database')
+        self.assertEqual(retained['mysql']['password'], 'private-never-print')
+        self.assertEqual(json.loads(source.read_text())['mysql']['db'], 'original_database')
+
     def test_update_rejects_config_overwrite(self):
         self.old_install()
         self.run_shell('CONFIG_SOURCE=/a/new/config\nprepare_config\n', success=False)

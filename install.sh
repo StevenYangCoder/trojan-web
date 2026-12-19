@@ -466,7 +466,11 @@ main() {
     install_dependencies
     set_paths
     mkdir -p /run/lock
-    exec 9>/run/lock/trojan-web-install.lock
+    if [[ "${TROJAN_INSTALL_LOCK_INHERITED:-0}" == 1 ]]; then
+        [[ "$(readlink /proc/$$/fd/9)" == /run/lock/trojan-web-install.lock ]] || die '继承的安装锁无效'
+    else
+        exec 9>/run/lock/trojan-web-install.lock
+    fi
     flock -n 9 || die '另一个安装/更新任务正在运行'
     TASK_TEMP="$(mktemp -d)"
     trap cleanup EXIT
@@ -499,7 +503,11 @@ main() {
     "$TASK_TEMP/manager" init --help >/dev/null || die '管理端版本过旧，缺少安装初始化命令'
     if [[ "$ACTION" == check ]]; then echo '制品下载、SHA-256、架构运行和二开能力检查通过，未修改服务。'; return; fi
     prepare_config
-    TROJAN_CONFIG="$CANDIDATE_CONFIG" "$TASK_TEMP/manager" init --check
+    if [[ -f "$CONFIG_FILE" ]]; then
+        TROJAN_CONFIG="$CANDIDATE_CONFIG" "$TASK_TEMP/manager" init --check
+    else
+        TROJAN_CONFIG="$CANDIDATE_CONFIG" "$TASK_TEMP/manager" init --check --allow-empty-database
+    fi
     initialize_data
     apply_install
 }

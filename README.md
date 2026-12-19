@@ -30,6 +30,8 @@ trojan多用户管理部署程序
 curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/install.sh | sudo bash
 ```
 
+旧 Jrohy 安装请先使用 [旧版迁移脚本](docs/migration.md)，保留原 MySQL 和管理账号后接管。
+
 首次填写现有 MySQL、TLS 证书和管理员密码；安装后可用 `sudo trojan updateWeb` 更新。默认管理地址为 `127.0.0.1:8080`。脚本参数、无人值守部署和回滚说明见 [一键安装文档](docs/installation.md)。
 
 本二开版本使用 [StevenYangCoder/trojan-go](https://github.com/StevenYangCoder/trojan-go) 内核及本仓库构建的管理端，请从各自 Releases 下载制品。原上游的一键安装脚本和 Docker 镜像不适用于本版本。

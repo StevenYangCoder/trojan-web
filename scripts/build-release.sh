@@ -30,6 +30,8 @@ for arch in amd64 arm64; do
             -ldflags="-s -w -X trojan/trojan.MVersion=$version -X trojan/trojan.BuildDate=$build_date -X trojan/trojan.GitVersion=$commit" \
             -o "$stage/$binary" .
         cp install.sh "$stage/install.sh"
+        cp migrate.sh "$stage/migrate.sh"
+        cp docs/migration.md "$stage/MIGRATION.md"
         cp docs/installation.md "$stage/INSTALLATION.md"
         cp docs/deployment.md "$stage/DEPLOYMENT.md"
         cp docs/user-routing.md "$stage/USER_ROUTING.md"
@@ -38,10 +40,11 @@ for arch in amd64 arm64; do
 done
 tar -czf "$output/trojan-web-frontend.tar.gz" -C frontend/dist .
 cp install.sh "$output/install.sh"
+cp migrate.sh "$output/migrate.sh"
 python3 - "$output" <<'PY'
 import hashlib,pathlib,sys
 output=pathlib.Path(sys.argv[1])
-(output/'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted([*output.glob('trojan-web-*.tar.gz'),output/'install.sh'])))
+(output/'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted([*output.glob('trojan-web-*.tar.gz'),output/'install.sh',output/'migrate.sh'])))
 PY
 cat > "$output/RELEASE_NOTES.md" <<NOTES
 二开 trojan-web 用户出站与路由管理版本。
@@ -53,6 +56,7 @@ cat > "$output/RELEASE_NOTES.md" <<NOTES
 - trojan-web-frontend.tar.gz：可独立部署的 Vue 前端。
 - 管理内核固定为 StevenYangCoder/trojan-go，要求 user_routing=1。
 - 出站与路由入口：用户管理 → 编辑 → 出站与路由。
+- migrate.sh：识别并沿用旧 MySQL、管理账号和证书，只清理旧程序与服务后调用 install.sh。
 - install.sh：一键安装/更新脚本，首次连接现有 MySQL 和 TLS 证书，更新保留配置。
 - SHA256SUMS 提供全部制品的 SHA-256 校验值。
 NOTES

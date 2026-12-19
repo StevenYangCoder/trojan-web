@@ -50,6 +50,9 @@ type PageQuery struct {
 	DataList []*User
 }
 
+// UserSelectSQL 明确历史用户字段，兼容旧表中额外字段及不同的物理列顺序，不改动任何用户数据。
+const UserSelectSQL = "SELECT id,username,password,passwordShow,quota,download,upload,useDays,expiryDate FROM users"
+
 // CreateTableSql 创表sql
 var CreateTableSql = `
 CREATE TABLE IF NOT EXISTS users (
@@ -201,7 +204,7 @@ func (mysql *Mysql) MonthlyResetData() error {
 		return errors.New("can't connect mysql")
 	}
 	defer db.Close()
-	userList, err := queryUserList(db, "SELECT * FROM users WHERE useDays != 0 AND quota != 0")
+	userList, err := queryUserList(db, UserSelectSQL+" WHERE useDays != 0 AND quota != 0")
 	if err != nil {
 		return err
 	}
@@ -229,7 +232,7 @@ func (mysql *Mysql) DailyCheckExpire() (bool, error) {
 		return false, errors.New("can't connect mysql")
 	}
 	defer db.Close()
-	userList, err := queryUserList(db, "SELECT * FROM users WHERE quota != 0")
+	userList, err := queryUserList(db, UserSelectSQL+" WHERE quota != 0")
 	if err != nil {
 		return false, err
 	}
@@ -343,7 +346,7 @@ func (mysql *Mysql) GetUserByName(name string) *User {
 		return nil
 	}
 	defer db.Close()
-	user, err := queryUser(db, fmt.Sprintf("SELECT * FROM users WHERE BINARY username='%s'", name))
+	user, err := queryUser(db, fmt.Sprintf(UserSelectSQL+" WHERE BINARY username='%s'", name))
 	if err != nil {
 		return nil
 	}
@@ -357,7 +360,7 @@ func (mysql *Mysql) GetUserByPass(pass string) *User {
 		return nil
 	}
 	defer db.Close()
-	user, err := queryUser(db, fmt.Sprintf("SELECT * FROM users WHERE BINARY passwordShow='%s'", pass))
+	user, err := queryUser(db, fmt.Sprintf(UserSelectSQL+" WHERE BINARY passwordShow='%s'", pass))
 	if err != nil {
 		return nil
 	}
@@ -376,7 +379,7 @@ func (mysql *Mysql) PageList(curPage int, pageSize int) (*PageQuery, error) {
 	}
 	defer db.Close()
 	offset := (curPage - 1) * pageSize
-	querySQL := fmt.Sprintf("SELECT * FROM users LIMIT %d, %d", offset, pageSize)
+	querySQL := fmt.Sprintf(UserSelectSQL+" LIMIT %d, %d", offset, pageSize)
 	userList, err := queryUserList(db, querySQL)
 	if err != nil {
 		fmt.Println(err)
@@ -394,7 +397,7 @@ func (mysql *Mysql) PageList(curPage int, pageSize int) (*PageQuery, error) {
 
 // GetData 获取用户记录
 func (mysql *Mysql) GetData(ids ...string) ([]*User, error) {
-	querySQL := "SELECT * FROM users"
+	querySQL := UserSelectSQL
 	db := mysql.GetDB()
 	if db == nil {
 		return nil, errors.New("连接mysql失败")

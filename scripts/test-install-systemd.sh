@@ -26,6 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 umask 077
+python3 scripts/verify-existing-mysql.py seed "$fixture/mysql-before.json"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost -keyout "$fixture/server.key" -out "$fixture/server.crt" >/dev/null 2>&1
 python3 - "$fixture" "$repository/build/release" "$version" <<'PY'
@@ -56,6 +57,7 @@ WRAPPER
 export TEST_FIXTURE="$fixture" TEST_REPOSITORY="$repository"
 bash "$fixture/run-installer.sh" install --version "$version" --core-version v0.1.0-user-routing.1 \
     --config "$fixture/config.json" --admin-password-file "$fixture/admin-password" --non-interactive --port 28180
+python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
 systemctl is-active --quiet trojan trojan-web
 [[ "$(/usr/bin/trojan/trojan -user-routing-capabilities)" == '{"user_routing":1}' ]]
 python3 - "$fixture" <<'PY'
@@ -64,10 +66,12 @@ p=pathlib.Path(sys.argv[1]);data=json.dumps({'username':'admin','password':(p/'a
 response=json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:28180/api/auth/login',data=data,headers={'Content-Type':'application/json'})))
 (p/'token').write_text(response['token'])
 PY
+python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
 config_before="$(sha256sum /usr/local/etc/trojan/config.json)"
 printf '\nTROJAN_WEB_ORIGINS=https://panel.example.com\n' >> /etc/trojan-web/service.env
 bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.1.0-user-routing.1
 [[ "$(sha256sum /usr/local/etc/trojan/config.json)" == "$config_before" ]]
+python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
 grep -q '^TROJAN_WEB_ORIGINS=https://panel.example.com$' /etc/trojan-web/service.env
 if TEST_FAIL_HEALTH=1 bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.1.0-user-routing.1 --port 28181; then
     echo '故障更新不应返回成功' >&2; exit 1
@@ -78,6 +82,7 @@ for attempt in {1..20}; do
     sleep 1
 done
 [[ "$(sha256sum /usr/local/etc/trojan/config.json)" == "$config_before" ]]
+python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
 bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.1.0-user-routing.1 --mode api
 python3 - "$fixture" <<'PY'
 import json,pathlib,sys,urllib.request,urllib.error
@@ -88,3 +93,38 @@ except urllib.error.HTTPError as error:assert error.code in (401,404)
 else:raise AssertionError('纯后端不应提供前端页面')
 print('真实 systemd 首次安装、更新、回滚及纯后端切换通过；原管理员 JWT 仍有效。')
 PY
+
+# 模拟旧安装布局：保留原数据库、配置和账号，清除新安装器的版本状态后接管。
+rm -f /etc/trojan-web/install-state.json
+cat > "$fixture/run-migration.sh" <<'MIGRATION'
+#!/usr/bin/env bash
+set -euo pipefail
+source "$TEST_REPOSITORY/migrate.sh"
+migration_download() {
+    case "$1" in
+        https://api.github.com/repos/StevenYangCoder/trojan-web/releases*) cp "$TEST_FIXTURE/web-release.json" "$2" ;;
+        https://github.com/StevenYangCoder/trojan-web/releases/download/*) cp "$TEST_REPOSITORY/build/release/${1##*/}" "$2" ;;
+        *) curl --fail --silent --show-error --location "$1" -o "$2" ;;
+    esac
+}
+# 加载的真实 install.sh 使用相同已构建的制品；子进程仍执行生产 main 和锁验证。
+migration_execute() {
+    TROJAN_INSTALL_LOCK_INHERITED=1 bash "$TEST_FIXTURE/run-installer.sh" update --version "$MIG_VERSION" --port 28180 --mode bundled --core-version v0.1.0-user-routing.1
+}
+migration_main --apply --version "$1" --port 28180 --mode bundled --core-version v0.1.0-user-routing.1
+MIGRATION
+bash "$fixture/run-migration.sh" "$version"
+python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
+python3 - "$fixture" <<'PYHISTORY'
+import json,pathlib,sys,urllib.request
+p=pathlib.Path(sys.argv[1]);request=urllib.request.Request('http://127.0.0.1:28180/api/auth/loginUser',headers={'Authorization':'Bearer '+(p/'token').read_text()})
+assert json.load(urllib.request.urlopen(request))['data']['username']=='admin'
+data=json.dumps({'username':'historical_user','password':'historical-client-password','password_format':'plain'}).encode()
+login=json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:28180/api/auth/login',data=data,headers={'Content-Type':'application/json'})))
+request=urllib.request.Request('http://127.0.0.1:28180/api/trojan/user',headers={'Authorization':'Bearer '+login['token']})
+users=json.load(urllib.request.urlopen(request))['Data']['userList']
+assert len(users)==1 and users[0]['Username']=='historical_user' and users[0]['ID']==41
+assert users[0]['Download']==123456 and users[0]['Upload']==654321 and users[0]['Quota']==-1
+assert users[0]['ExpiryDate']=='2099-12-31'
+print('旧版接管后原管理员 JWT 和历史用户原密码可登录；历史流量、配额、到期日期及额外字段保持不变。')
+PYHISTORY

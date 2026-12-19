@@ -39,12 +39,14 @@ jobs:
       - name: Verify real systemd installation and rollback
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
-        run: sudo env GITHUB_ACTIONS=true bash scripts/test-install-systemd.sh "$RELEASE_VERSION"
+          MYSQL_TEST_CONTAINER_ID: ${{ job.services.mysql.id }}
+        run: sudo env GITHUB_ACTIONS=true MYSQL_TEST_CONTAINER_ID="$MYSQL_TEST_CONTAINER_ID" bash scripts/test-install-systemd.sh "$RELEASE_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: web-release
           path: |
             build/release/*.tar.gz
+            build/release/migrate.sh
             build/release/install.sh
             build/release/SHA256SUMS
             build/release/RELEASE_NOTES.md
@@ -65,5 +67,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_VERSION" release/*.tar.gz release/install.sh release/SHA256SUMS \
+          gh release create "$RELEASE_VERSION" release/*.tar.gz release/migrate.sh release/install.sh release/SHA256SUMS \
             --verify-tag --prerelease --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md
