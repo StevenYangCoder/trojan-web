@@ -443,9 +443,9 @@ apply_install() {
     write_services
     systemctl daemon-reload
     if [[ "$NO_START" == 0 ]]; then
-        systemctl reset-failed trojan trojan-web
+        systemctl reset-failed trojan trojan-web >/dev/null 2>&1 || true
         if [[ "$FALLBACK_ENABLED" == true ]]; then
-            systemctl reset-failed trojan-fallback
+            systemctl reset-failed trojan-fallback >/dev/null 2>&1 || true
             systemctl enable trojan-fallback
             systemctl start trojan-fallback
         elif [[ -f "$FALLBACK_UNIT" ]]; then systemctl disable trojan-fallback; fi

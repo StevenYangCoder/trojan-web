@@ -32,6 +32,7 @@ class InstallerTest(unittest.TestCase):
 import json,os,pathlib,sys
 p=pathlib.Path(os.environ['TEST_SERVICE_STATE']); data=json.loads(p.read_text())
 action=sys.argv[1]; names=[n for n in sys.argv[2:] if not n.startswith('-')]
+if action=='reset-failed' and any(not (pathlib.Path(os.environ['TEST_ROOT'])/'etc/systemd/system'/(n+'.service')).exists() for n in names):sys.exit(5)
 if action=='stop' and any(not (pathlib.Path(os.environ['TEST_ROOT'])/'etc/systemd/system'/(n+'.service')).exists() and not data[n]['active'] for n in names):sys.exit(5)
 if action in ('is-active','is-enabled'):
     field='active' if action=='is-active' else 'enabled'
