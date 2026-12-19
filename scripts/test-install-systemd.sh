@@ -95,6 +95,13 @@ print('真实 systemd 首次安装、更新、回滚及纯后端切换通过；�
 PY
 
 # 模拟旧安装布局：保留原数据库、配置和账号，清除新安装器的版本状态后接管。
+# 旧版回落依赖原管理端 HTTP 端口，迁移后应独立接到本机回落页。
+python3 - <<'PYLEGACY'
+import json,pathlib
+path=pathlib.Path('/usr/local/etc/trojan/config.json');config=json.loads(path.read_text());config['remote_addr']='127.0.0.1';config['remote_port']=28180;path.write_text(json.dumps(config)+'\n')
+PYLEGACY
+systemctl restart trojan
+
 rm -f /etc/trojan-web/install-state.json
 cat > "$fixture/run-migration.sh" <<'MIGRATION'
 #!/usr/bin/env bash
@@ -119,6 +126,9 @@ python3 - "$fixture" <<'PYHISTORY'
 import json,pathlib,sys,urllib.request
 p=pathlib.Path(sys.argv[1]);request=urllib.request.Request('http://127.0.0.1:28180/api/auth/loginUser',headers={'Authorization':'Bearer '+(p/'token').read_text()})
 assert json.load(urllib.request.urlopen(request))['data']['username']=='admin'
+config=json.loads(pathlib.Path('/usr/local/etc/trojan/config.json').read_text())
+assert config['remote_addr']=='127.0.0.1' and config['remote_port']==18080 and config['local_port']==28443
+assert config['ssl']['cert']==str(p/'server.crt') and config['ssl']['key']==str(p/'server.key')
 data=json.dumps({'username':'historical_user','password':'historical-client-password','password_format':'plain'}).encode()
 login=json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:28180/api/auth/login',data=data,headers={'Content-Type':'application/json'})))
 request=urllib.request.Request('http://127.0.0.1:28180/api/trojan/user',headers={'Authorization':'Bearer '+login['token']})

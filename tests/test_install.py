@@ -282,6 +282,36 @@ migration_config
         self.assertEqual(retained['mysql']['password'], 'private-never-print')
         self.assertEqual(json.loads(source.read_text())['mysql']['db'], 'original_database')
 
+    def test_migration_remaps_old_management_fallback_only(self):
+        source = self.work / 'old-config.json'
+        config = {'mysql': {'enabled': True, 'database': 'same_database', 'server_addr': 'db.example.com', 'username': 'old_user', 'password': 'kept'}, 'local_port': 443, 'remote_addr': '127.0.0.1', 'remote_port': 80, 'ssl': {'cert': '/same-cert.pem', 'key': '/same-key.pem'}}
+        source.write_text(json.dumps(config))
+        self.env['MIGRATION'] = str(REPO / 'migrate.sh')
+        self.env['OLD_CONFIG'] = str(source)
+        self.run_shell('''source "$MIGRATION"
+MIG_TEMP="$TASK_TEMP"
+MIG_SOURCE_CONFIG="$OLD_CONFIG"
+MIG_LEGACY_WEB_PORT=80
+MIG_LEGACY_WEB_HOST=0.0.0.0
+MIG_FALLBACK_PORT=18080
+migration_config
+''')
+        retained = json.loads((self.work / 'retained-config.json').read_text())
+        self.assertEqual(retained['remote_port'], 18080)
+        self.assertEqual(retained['local_port'], 443)
+        self.assertEqual(retained['mysql'], config['mysql'])
+        self.assertEqual(retained['ssl'], config['ssl'])
+        self.assertEqual(json.loads(source.read_text()), config)
+        self.run_shell('''source "$MIGRATION"
+MIG_TEMP="$TASK_TEMP"
+MIG_SOURCE_CONFIG="$OLD_CONFIG"
+MIG_LEGACY_WEB_PORT=80
+MIG_LEGACY_WEB_HOST=192.0.2.1
+MIG_FALLBACK_PORT=18080
+migration_config
+''')
+        self.assertEqual(json.loads((self.work / 'retained-config.json').read_text())['remote_port'], 80)
+
     def test_update_rejects_config_overwrite(self):
         self.old_install()
         self.run_shell('CONFIG_SOURCE=/a/new/config\nprepare_config\n', success=False)

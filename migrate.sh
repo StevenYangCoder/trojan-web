@@ -6,6 +6,9 @@ MIG_APPLY=0
 MIG_VERSION=''
 MIG_SOURCE_CONFIG=''
 MIG_SOURCE_DATA=''
+MIG_LEGACY_WEB_PORT=''
+MIG_LEGACY_WEB_HOST=''
+MIG_FALLBACK_PORT=''
 MIG_TEMP=''
 MIG_INSTALL_ARGS=()
 MIG_REPOSITORY=StevenYangCoder/trojan-web
@@ -41,6 +44,7 @@ migration_parse() {
                 case "$1" in
                     --old-config) MIG_SOURCE_CONFIG="$2" ;; --old-data-dir) MIG_SOURCE_DATA="$2" ;;
                     --version) MIG_VERSION="$2" ;;
+                    --fallback-port) MIG_FALLBACK_PORT="$2"; MIG_INSTALL_ARGS+=("$1" "$2") ;;
                     *) MIG_INSTALL_ARGS+=("$1" "$2") ;;
                 esac
                 shift 2 ;;
@@ -58,11 +62,29 @@ migration_find_config() {
     MIG_SOURCE_CONFIG="$(printf '%s' "$command_line" | python3 -c 'import re,sys; paths=set(re.findall(r"(/[^\s;\"]+\.json)",sys.stdin.read())); sys.exit("无法唯一识别旧服务配置，请用 --old-config 指定") if len(paths)>1 else print(next(iter(paths)) if paths else "/usr/local/etc/trojan/config.json")')"
 }
 
+# migration_detect_web_port 只在旧管理服务确实运行且端口可识别时调整其回落依赖。
+migration_detect_web_port() {
+    local command_line='' details=''
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet trojan-web 2>/dev/null; then
+        command_line="$(systemctl show trojan-web --property=ExecStart --value 2>/dev/null || true)"
+        details="$(printf '%s' "$command_line" | python3 -c 'import re,sys; command=sys.stdin.read(); port=re.search(r"(?:--port|-p)(?:=|\s+)?(\d+)",command); host=re.search(r"--host(?:=|\s+)([^\s;}]+)",command); print((host[1] if host else "0.0.0.0")+" "+(port[1] if port else "80") if re.search(r"trojan\s+web(?:\s|;|$)",command) else "")')"
+        IFS=' ' read -r MIG_LEGACY_WEB_HOST MIG_LEGACY_WEB_PORT <<<"$details"
+    fi
+    if [[ -z "$MIG_FALLBACK_PORT" ]]; then
+        MIG_FALLBACK_PORT="$(python3 -c 'import json,pathlib; p=pathlib.Path("/etc/trojan-web/install-state.json"); print(json.loads(p.read_text()).get("fallback_port",18080) if p.exists() else 18080)')"
+    fi
+}
+
 # migration_config 只解析数据库位置并保存配置副本，密码不输出；仅兼容旧 db 键名。
 migration_config() {
-    python3 - "$MIG_SOURCE_CONFIG" "$MIG_TEMP/retained-config.json" <<'PY'
+    python3 - "$MIG_SOURCE_CONFIG" "$MIG_TEMP/retained-config.json" "$MIG_LEGACY_WEB_PORT" "${MIG_FALLBACK_PORT:-18080}" "$MIG_LEGACY_WEB_HOST" <<'PY'
 import json,pathlib,sys
-source,target=map(pathlib.Path,sys.argv[1:]);raw=source.read_bytes();config=json.loads(raw)
+source,target=map(pathlib.Path,sys.argv[1:3]);raw=source.read_bytes();config=json.loads(raw);changed=False
+old_port=int(sys.argv[3]) if sys.argv[3] else 0;new_port=int(sys.argv[4]);old_host=sys.argv[5];remapped=False
+def owned_by_old_management(host):
+    if old_host=='0.0.0.0':return host=='127.0.0.1'
+    if old_host=='::':return host in ('127.0.0.1','::1')
+    return host==old_host and host in ('127.0.0.1','localhost','::1')
 mysql=config.get('mysql',{})
 name=mysql.get('database') or mysql.get('db')
 if not mysql.get('enabled') or not name or not mysql.get('server_addr') or not mysql.get('username'):
@@ -71,11 +93,18 @@ if mysql.get('database') and mysql.get('db') and mysql['database']!=mysql['db']:
     raise SystemExit('mysql.database 与 mysql.db 指向不同数据库，请先确认。')
 if not mysql.get('database'):
     mysql['database']=mysql.pop('db')
-    raw=(json.dumps(config,ensure_ascii=False,indent=2)+'\n').encode()
+    changed=True
+if old_port and owned_by_old_management(config.get('remote_addr')) and config.get('remote_port')==old_port:
+    config['remote_addr']='127.0.0.1';config['remote_port']=new_port;changed=True;remapped=True
+ssl=config.get('ssl',{})
+if old_port and owned_by_old_management(ssl.get('fallback_addr',config.get('remote_addr'))) and ssl.get('fallback_port')==old_port:
+    ssl['fallback_addr']='127.0.0.1';ssl['fallback_port']=new_port;changed=True;remapped=True
+if remapped and config.get('local_port')==new_port:raise SystemExit('回落端口与原代理端口冲突，请通过 --fallback-port 指定其他端口。')
+if changed:raw=(json.dumps(config,ensure_ascii=False,indent=2)+'\n').encode()
 target.write_bytes(raw);target.chmod(0o600)
 print(json.dumps({'保留的数据库':{'host':mysql['server_addr'],'port':mysql.get('server_port',3306),'database':name,'username':mysql['username']},
                   '保留的证书':config.get('ssl',{}).get('cert'),'保留的私钥':config.get('ssl',{}).get('key'),
-                  '保留的代理端口':config.get('local_port'),'旧配置':str(source)},ensure_ascii=False,indent=2))
+                  '保留的代理端口':config.get('local_port'),'旧配置':str(source),'替换旧管理端回落目标':remapped,'新回落端口':new_port if remapped else None},ensure_ascii=False,indent=2))
 PY
 }
 
@@ -204,6 +233,7 @@ migration_main() {
     [[ -f "$MIG_SOURCE_CONFIG" ]] || migration_die '找不到旧服务器配置，请提供 --old-config'
     [[ -d "$MIG_SOURCE_DATA" ]] || migration_die '找不到旧管理数据，请提供 --old-data-dir'
     [[ -f "$MIG_SOURCE_DATA/CURRENT" ]] || migration_die '目录不是可识别的 LevelDB 管理数据，拒绝清理旧安装'
+    migration_detect_web_port
     migration_config
     echo "保留的管理员和 JWT 目录：${MIG_SOURCE_DATA}"
     echo '清理范围：旧管理程序、旧内核、安装器、版本状态及 trojan/trojan-web 的服务定义和覆盖配置。'
@@ -215,6 +245,7 @@ migration_main() {
     set_paths
     [[ "$MIG_SOURCE_DATA" == "$DATA_DIR" || ! -e "$DATA_DIR" ]] || migration_die '标准管理数据目录已有另一份数据，拒绝覆盖'
     if [[ ${#MIG_INSTALL_ARGS[@]} -gt 0 ]]; then parse_args update "${MIG_INSTALL_ARGS[@]}"; else parse_args update; fi
+    FALLBACK_PORT="$MIG_FALLBACK_PORT"
     load_settings
     TASK_TEMP="$MIG_TEMP/preflight"; mkdir -p "$TASK_TEMP"
     mkdir -p /run/lock
