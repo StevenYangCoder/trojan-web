@@ -11,7 +11,7 @@ mkdir -p "$output"
 npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
 npm --prefix frontend test
 npm --prefix frontend run build:embedded
-python3 -m unittest discover -s tests -p test_install.py -v
+python3 -m unittest discover -s tests -p 'test_*.py' -v
 go test ./...
 go test -tags webui ./...
 for arch in amd64 arm64; do

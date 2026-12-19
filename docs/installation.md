@@ -2,7 +2,7 @@
 
 旧 Jrohy 安装的保留数据库接管流程见 [旧版迁移](migration.md)。
 
-支持使用 systemd 的 Linux AMD64 / ARM64 服务器。管理端和内核均从 `StevenYangCoder` 的二开仓库 Releases 下载，支持当前的预发布制品，不会回退到上游。
+支持使用 systemd 的 Linux AMD64 / ARM64 服务器。管理端和内核均从 `StevenYangCoder` 的二开仓库 Releases 下载，默认选择最新完整正式版，支持手动选择符合规则的预发布制品，不会回退到上游。
 
 ## 一键安装
 
@@ -118,6 +118,14 @@ journalctl -u trojan-fallback -u trojan -u trojan-web -n 100 --no-pager
 
 ## 版本选择与页面更新
 
-版本格式及发布时间规则见[版本约定](versioning.md)。自动更新按 Release 发布时间选择最新完整制品，旧版安装脚本直接取列表第一项的问题已修复。更新日志中的“准备管理端”和成功提示会显示最终版本；也可查看 `/etc/trojan-web/install-state.json`。
+版本格式及版本选择规则见[版本约定](versioning.md)。自动更新按数值版本选择最新完整正式版，旧版安装脚本直接取列表第一项的问题已修复。更新日志中的“准备管理端”和成功提示会显示最终版本；也可查看 `/etc/trojan-web/install-state.json`。
 
 新增或编辑出站的弹窗底部提供“测试代理”按钮，无需先保存节点。更新成功后重新加载页面；若为前后端分离部署，还需要部署同版 `trojan-web-frontend.tar.gz` 的内容，仅更新 API 后端不会替换独立前端。整包部署则随管理端一并更新。
+
+### 手动选择预发布版
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/install.sh | sudo bash -s -- update --select-version
+```
+
+管理端和内核分别展示可安装版本，回车默认最新完整正式版；仅展示高于该正式版的完整 dev 预发布版，隐藏旧预发布、草稿及缺件版本。显式 `--version TAG --core-version TAG` 仍可指定已知历史版本回滚；`--select-version` 不能与 `--non-interactive` 一起使用。
