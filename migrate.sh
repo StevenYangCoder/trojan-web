@@ -261,4 +261,4 @@ migration_main() {
     migration_apply
 }
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then migration_main "$@"; fi
+if [[ "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then migration_main "$@"; fi

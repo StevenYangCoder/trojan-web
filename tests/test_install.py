@@ -312,6 +312,24 @@ migration_config
 ''')
         self.assertEqual(json.loads((self.work / 'retained-config.json').read_text())['remote_port'], 80)
 
+    def test_piped_entrypoints_and_file_entrypoints_show_help(self):
+        for name in ('install.sh', 'migrate.sh'):
+            script = (REPO / name).read_text()
+            for command, stdin in ((['bash', '-s', '--', '--help'], script), (['bash', str(REPO / name), '--help'], None)):
+                with self.subTest(script=name, command=command):
+                    result = subprocess.run(command, input=stdin, env=self.env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('用法', result.stdout)
+                    self.assertEqual(result.stderr, '')
+
+    def test_sourcing_entrypoints_does_not_execute_installation(self):
+        for name in ('install.sh', 'migrate.sh'):
+            with self.subTest(script=name):
+                result = subprocess.run(['bash', '-c', 'source "$1"; printf "sourced-only"', 'test', str(REPO / name)], env=self.env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'sourced-only')
+                self.assertEqual(result.stderr, '')
+
     def test_update_rejects_config_overwrite(self):
         self.old_install()
         self.run_shell('CONFIG_SOURCE=/a/new/config\nprepare_config\n', success=False)
