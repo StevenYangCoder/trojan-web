@@ -131,6 +131,8 @@ resolve_version() {
 import json,re,sys
 releases=json.load(open(sys.argv[1]))
 if isinstance(releases,dict):releases=[releases]
+# GitHub 返回顺序不保证按发布时间排列，必须显式排序，避免 .9 遮蔽 .10。
+releases.sort(key=lambda item: (item.get('published_at') or item.get('created_at') or '', int(item.get('id') or 0)), reverse=True)
 for release in releases:
     names={asset['name'] for asset in release.get('assets',[]) if asset.get('state')=='uploaded'}
     tag=release.get('tag_name','')

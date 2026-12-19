@@ -115,3 +115,9 @@ journalctl -u trojan-fallback -u trojan -u trojan-web -n 100 --no-pager
 ```
 
 手动初始化命令 `trojan init --check` 只验证证书、数据库连接和历史用户必需字段，不写入管理员或表。`trojan init --admin-password-stdin` 用于安装时初始化，不覆盖已有管理员。
+
+## 版本选择与页面更新
+
+版本格式及发布时间规则见[版本约定](versioning.md)。自动更新按 Release 发布时间选择最新完整制品，旧版安装脚本直接取列表第一项的问题已修复。更新日志中的“准备管理端”和成功提示会显示最终版本；也可查看 `/etc/trojan-web/install-state.json`。
+
+新增或编辑出站的弹窗底部提供“测试代理”按钮，无需先保存节点。更新成功后重新加载页面；若为前后端分离部署，还需要部署同版 `trojan-web-frontend.tar.gz` 的内容，仅更新 API 后端不会替换独立前端。整包部署则随管理端一并更新。

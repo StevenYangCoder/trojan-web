@@ -209,6 +209,27 @@ download_verified StevenYangCoder/trojan-web v0.1.0-user-routing.2 package.tar.g
         result = self.run_shell('download() { cp "$TASK_TEMP/metadata" "$2"; }\nresolve_version StevenYangCoder/trojan-web "" package\n')
         self.assertEqual(result.stdout.strip(), 'v0.1.0-user-routing.2')
 
+    def test_latest_release_sorts_publish_time_instead_of_api_or_tag_order(self):
+        assets = [{'name': name, 'state': 'uploaded'} for name in ['package', 'SHA256SUMS']]
+        (self.work / 'metadata').write_text(json.dumps([
+            {'tag_name': 'v0.1.0-user-routing.9', 'published_at': '2026-12-19T15:16:53Z', 'assets': assets},
+            {'tag_name': 'v0.1.0-user-routing.10', 'published_at': '2026-12-19T15:47:20Z', 'assets': assets},
+            {'tag_name': 'v99.0.0.20261219160000', 'published_at': '2026-12-19T16:00:00Z', 'draft': True, 'assets': assets},
+            {'tag_name': 'v0.2.1.20261219155000', 'published_at': '2026-12-19T15:50:00Z', 'assets': assets},
+        ]))
+        result = self.run_shell('download() { cp "$TASK_TEMP/metadata" "$2"; }\nresolve_version StevenYangCoder/trojan-web "" package\n')
+        self.assertEqual(result.stdout.strip(), 'v0.2.1.20261219155000')
+
+    def test_release_version_format_and_calendar(self):
+        script = REPO / 'scripts/validate-release-version.py'
+        for value in ['v1.2.3.20260413125912', 'v0.2.1.20260413125912', 'v10.23.16.20260413125912']:
+            result = subprocess.run(['python3', str(script), value], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), '2026-04-13T12:59:12Z')
+        for value in ['v0.1.0-user-routing.10', 'v1.2.3', 'v1.2.3.20260230125912', 'v1.2.3.20260413245912', 'v01.2.3.20260413125912']:
+            result = subprocess.run(['python3', str(script), value], text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0, value)
+
     def test_interactive_configuration_uses_private_fallback_and_escapes_password(self):
         self.env['TEST_PASSWORD'] = "special'\"!$汉字"
         self.run_shell('''prompt() {

@@ -37,7 +37,7 @@ config={'run_type':'server','local_addr':'127.0.0.1','local_port':28443,'remote_
         'mysql':{'enabled':True,'server_addr':'127.0.0.1','server_port':33306,'database':'trojan_installer_test','username':'root','password':'installer-database-test-only'},
         'web_user_routing':{'test_marker':'preserve-this-draft'}}
 (fixture/'config.json').write_text(json.dumps(config)+'\n')
-(fixture/'core-release.json').write_text(json.dumps({'tag_name':'v0.1.0-user-routing.2','draft':False,'assets':[{'name':name,'state':'uploaded'} for name in ['trojan-go-linux-amd64.zip','trojan-go-linux-armv8.zip','SHA256SUMS']]}))
+(fixture/'core-release.json').write_text(json.dumps({'tag_name':'v0.2.0.20261219155543','draft':False,'assets':[{'name':name,'state':'uploaded'} for name in ['trojan-go-linux-amd64.zip','trojan-go-linux-armv8.zip','SHA256SUMS']]}))
 (fixture/'admin-password').write_text('installer-admin-test-only\n')
 (fixture/'web-release.json').write_text(json.dumps({'tag_name':version,'draft':False,'assets':[{'name':p.name,'state':'uploaded'} for p in out.iterdir() if p.is_file()]}))
 PY
@@ -47,7 +47,7 @@ set -euo pipefail
 source "$TEST_REPOSITORY/install.sh"
 download() {
     case "$1" in
-        https://api.github.com/repos/StevenYangCoder/trojan-go/releases/tags/v0.1.0-user-routing.2) cp "$TEST_FIXTURE/core-release.json" "$2" ;;
+        https://api.github.com/repos/StevenYangCoder/trojan-go/releases/tags/v0.2.0.20261219155543) cp "$TEST_FIXTURE/core-release.json" "$2" ;;
         https://api.github.com/repos/StevenYangCoder/trojan-web/releases*) cp "$TEST_FIXTURE/web-release.json" "$2" ;;
         https://github.com/StevenYangCoder/trojan-web/releases/download/*) cp "$TEST_REPOSITORY/build/release/${1##*/}" "$2" ;;
         *) curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 300 --retry 2 "$1" -o "$2" ;;
@@ -57,7 +57,7 @@ if [[ "${TEST_FAIL_HEALTH:-0}" == 1 ]]; then health_check() { return 1; }; fi
 main "$@"
 WRAPPER
 export TEST_FIXTURE="$fixture" TEST_REPOSITORY="$repository"
-bash "$fixture/run-installer.sh" install --version "$version" --core-version v0.1.0-user-routing.2 \
+bash "$fixture/run-installer.sh" install --version "$version" --core-version v0.2.0.20261219155543 \
     --config "$fixture/config.json" --admin-password-file "$fixture/admin-password" --non-interactive --port 28180
 python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
 systemctl is-active --quiet trojan trojan-web
@@ -71,11 +71,11 @@ PY
 python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
 config_before="$(sha256sum /usr/local/etc/trojan/config.json)"
 printf '\nTROJAN_WEB_ORIGINS=https://panel.example.com\n' >> /etc/trojan-web/service.env
-bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.1.0-user-routing.2
+bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.2.0.20261219155543
 [[ "$(sha256sum /usr/local/etc/trojan/config.json)" == "$config_before" ]]
 python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
 grep -q '^TROJAN_WEB_ORIGINS=https://panel.example.com$' /etc/trojan-web/service.env
-if TEST_FAIL_HEALTH=1 bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.1.0-user-routing.2 --port 28181; then
+if TEST_FAIL_HEALTH=1 bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.2.0.20261219155543 --port 28181; then
     echo '故障更新不应返回成功' >&2; exit 1
 fi
 # 回滚恢复服务是异步启动，等待原地址重新可用。
@@ -85,7 +85,7 @@ for attempt in {1..20}; do
 done
 [[ "$(sha256sum /usr/local/etc/trojan/config.json)" == "$config_before" ]]
 python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
-bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.1.0-user-routing.2 --mode api
+bash "$fixture/run-installer.sh" update --version "$version" --core-version v0.2.0.20261219155543 --mode api
 python3 - "$fixture" <<'PY'
 import json,pathlib,sys,urllib.request,urllib.error
 p=pathlib.Path(sys.argv[1]);request=urllib.request.Request('http://127.0.0.1:28180/api/auth/loginUser',headers={'Authorization':'Bearer '+(p/'token').read_text()})
@@ -112,7 +112,7 @@ set -euo pipefail
 source "$TEST_REPOSITORY/migrate.sh"
 migration_download() {
     case "$1" in
-        https://api.github.com/repos/StevenYangCoder/trojan-go/releases/tags/v0.1.0-user-routing.2) cp "$TEST_FIXTURE/core-release.json" "$2" ;;
+        https://api.github.com/repos/StevenYangCoder/trojan-go/releases/tags/v0.2.0.20261219155543) cp "$TEST_FIXTURE/core-release.json" "$2" ;;
         https://api.github.com/repos/StevenYangCoder/trojan-web/releases*) cp "$TEST_FIXTURE/web-release.json" "$2" ;;
         https://github.com/StevenYangCoder/trojan-web/releases/download/*) cp "$TEST_REPOSITORY/build/release/${1##*/}" "$2" ;;
         *) curl --fail --silent --show-error --location "$1" -o "$2" ;;
@@ -120,9 +120,9 @@ migration_download() {
 }
 # 加载的真实 install.sh 使用相同已构建的制品；子进程仍执行生产 main 和锁验证。
 migration_execute() {
-    TROJAN_INSTALL_LOCK_INHERITED=1 bash "$TEST_FIXTURE/run-installer.sh" update --no-fallback --version "$MIG_VERSION" --port 28180 --mode bundled --core-version v0.1.0-user-routing.2
+    TROJAN_INSTALL_LOCK_INHERITED=1 bash "$TEST_FIXTURE/run-installer.sh" update --no-fallback --version "$MIG_VERSION" --port 28180 --mode bundled --core-version v0.2.0.20261219155543
 }
-migration_main --apply --version "$1" --port 28180 --mode bundled --core-version v0.1.0-user-routing.2
+migration_main --apply --version "$1" --port 28180 --mode bundled --core-version v0.2.0.20261219155543
 MIGRATION
 bash "$fixture/run-migration.sh" "$version"
 python3 scripts/verify-existing-mysql.py verify "$fixture/mysql-before.json"
