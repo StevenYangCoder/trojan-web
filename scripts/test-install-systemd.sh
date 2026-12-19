@@ -37,6 +37,7 @@ config={'run_type':'server','local_addr':'127.0.0.1','local_port':28443,'remote_
         'mysql':{'enabled':True,'server_addr':'127.0.0.1','server_port':33306,'database':'trojan_installer_test','username':'root','password':'installer-database-test-only'},
         'web_user_routing':{'test_marker':'preserve-this-draft'}}
 (fixture/'config.json').write_text(json.dumps(config)+'\n')
+(fixture/'core-release.json').write_text(json.dumps({'tag_name':'v0.1.0-user-routing.1','draft':False,'assets':[{'name':name,'state':'uploaded'} for name in ['trojan-go-linux-amd64.zip','trojan-go-linux-armv8.zip','SHA256SUMS']]}))
 (fixture/'admin-password').write_text('installer-admin-test-only\n')
 (fixture/'web-release.json').write_text(json.dumps({'tag_name':version,'draft':False,'assets':[{'name':p.name,'state':'uploaded'} for p in out.iterdir() if p.is_file()]}))
 PY
@@ -46,6 +47,7 @@ set -euo pipefail
 source "$TEST_REPOSITORY/install.sh"
 download() {
     case "$1" in
+        https://api.github.com/repos/StevenYangCoder/trojan-go/releases/tags/v0.1.0-user-routing.1) cp "$TEST_FIXTURE/core-release.json" "$2" ;;
         https://api.github.com/repos/StevenYangCoder/trojan-web/releases*) cp "$TEST_FIXTURE/web-release.json" "$2" ;;
         https://github.com/StevenYangCoder/trojan-web/releases/download/*) cp "$TEST_REPOSITORY/build/release/${1##*/}" "$2" ;;
         *) curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 300 --retry 2 "$1" -o "$2" ;;
@@ -110,6 +112,7 @@ set -euo pipefail
 source "$TEST_REPOSITORY/migrate.sh"
 migration_download() {
     case "$1" in
+        https://api.github.com/repos/StevenYangCoder/trojan-go/releases/tags/v0.1.0-user-routing.1) cp "$TEST_FIXTURE/core-release.json" "$2" ;;
         https://api.github.com/repos/StevenYangCoder/trojan-web/releases*) cp "$TEST_FIXTURE/web-release.json" "$2" ;;
         https://github.com/StevenYangCoder/trojan-web/releases/download/*) cp "$TEST_REPOSITORY/build/release/${1##*/}" "$2" ;;
         *) curl --fail --silent --show-error --location "$1" -o "$2" ;;
