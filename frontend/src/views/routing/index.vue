@@ -2,9 +2,9 @@
   <div class="app-container routing-page" v-loading="state.loading">
     <header class="routing-header"><div><h1>出站与路由</h1><p>为不同目标选择出口，按顺序匹配 Clash 风格规则。</p></div><div><el-button @click="router.push('/user')">返回用户管理</el-button><el-button :disabled="state.busy || !state.username" @click="reload">重新加载</el-button><el-button type="primary" :loading="state.busy" :disabled="!state.dirty || !state.loaded" @click="submit(false)">保存设置</el-button></div></header>
     <div class="settings-bar">
-      <el-tag :type="state.dirty || state.pending ? 'warning' : 'success'">{{ state.dirty ? '有未保存修改' : state.pending ? '待管理员应用' : '设置已同步' }}</el-tag>
+      <el-tag :type="state.dirty || state.pending ? 'warning' : 'success'">{{ state.dirty ? '有未保存修改' : state.pending ? '待热更新' : '设置已同步' }}</el-tag>
       <el-tag v-if="state.username" type="info">用户：{{ state.username }}</el-tag>
-      <el-button v-if="state.session.is_admin" :disabled="!state.pending || state.dirty || state.busy || !state.session.engine_supported" @click="apply">应用已保存的变更</el-button>
+      <el-button :disabled="!state.pending || state.dirty || state.busy || !state.session.hot_reload_supported" @click="apply">热更新当前用户</el-button>
     </div>
     <el-alert v-if="state.session.engine_message" :title="state.session.engine_message" type="warning" :closable="false" show-icon />
     <el-alert v-if="state.error" :title="state.error" type="error" :closable="false" show-icon />
@@ -26,8 +26,8 @@
         <RuleEditor :key="state.username" :rules="state.policy.rules" :proxies="state.policy.proxies" :disabled="state.busy" @update="updateRules" />
       </el-card>
     </el-form>
-    <p class="routing-note">保存后由管理员统一应用，应用会重启代理服务并中断现有连接。用户标识仅用于服务端选路，不会额外加入目标请求。</p>
-    <ProxyEditor v-model="editorVisible" :index="editorIndex" :proxy="state.policy.proxies[editorIndex]" :proxies="state.policy.proxies" @save="updateProxy" />
+    <p class="routing-note">保存后可热更新当前用户路由并立即生效；该用户旧连接会断开，其他用户的连接不受影响。用户标识仅用于服务端选路，不会加入目标请求。</p>
+    <ProxyEditor :username="state.username" v-model="editorVisible" :index="editorIndex" :proxy="state.policy.proxies[editorIndex]" :proxies="state.policy.proxies" @save="updateProxy" />
   </div>
 </template>
 

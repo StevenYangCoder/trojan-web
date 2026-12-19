@@ -20,7 +20,7 @@ trojan多用户管理部署程序
 - 支持trojan://分享链接和二维码分享(仅限web页面)
 - 支持转化为clash订阅地址并导入到[clash_for_windows](https://github.com/Fndroid/clash_for_windows_pkg/releases)(仅限web页面)
 - 限制用户使用期限
-- 每用户 SOCKS5 出站与 Clash 风格路由设置，入口位于用户管理的“编辑 → 出站与路由”，支持管理员统一应用（[使用说明](docs/user-routing.md)）
+- 每用户 SOCKS5 出站与 Clash 风格路由设置，入口位于用户管理的“编辑 → 出站与路由”，支持单用户热更新和代理连接测试（[使用说明](docs/user-routing.md)）
 
 ## 安装方式
 

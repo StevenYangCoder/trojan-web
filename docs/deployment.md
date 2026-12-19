@@ -102,3 +102,5 @@ sudo TROJAN_CORE_SOURCE=/path/to/trojan-go-custom ./build/trojan update
 安装前先调用 `-user-routing-capabilities`，要求返回 `{"user_routing":1}`，校验失败时保留原文件且不重启服务。已有服务端 JSON 配置不会被更新覆盖。所有管理端部署方式在启动时也会校验内核能力，拒绝不支持该能力的内核。
 
 `TROJAN_LOCAL_MODE=1` 使用已指定的本地二开内核，网页“更新”会返回明确错误；本地开发应编译并替换 `TROJAN_CORE_BIN` 对应文件。生产服务的安装和更新仍需要服务器上的相应权限。
+
+出站与路由支持单用户热更新，要求二开内核 `v0.1.0-user-routing.2` 或更新版本。通过配置旁权限为 0600 的 Unix socket 更新，不新增监听端口。热更新立即断开当前用户的旧连接，其他用户不受影响。旧内核首次升级需要重启一次；缺少热更新能力时页面会提示升级，不会自动重启服务。

@@ -40,8 +40,9 @@ func routingFixture(t *testing.T) (*gin.Engine, *routingHandlers, *int) {
 		},
 		listUsers:   func(context.Context) ([]*core.User, error) { return users, nil },
 		checkEngine: func(context.Context) error { return nil },
-		restart:     func(context.Context) error { *restarts++; return nil },
 	}
+	h.checkHotReload = func(ctx context.Context) error { return h.checkEngine(ctx) }
+	h.reload = func(context.Context, string) error { *restarts++; return nil }
 	router := gin.New()
 	registerRoutingRoutes(router, h)
 	return router, h, restarts
@@ -91,16 +92,16 @@ func TestRoutingOwnership(t *testing.T) {
 		if path == "apply" {
 			method = "POST"
 		}
-		if response := routingRequestForTest(router, "alice", method, "/trojan/user/routing/"+path, "{}"); response.Code != 403 {
+		if response := routingRequestForTest(router, "alice", method, "/trojan/user/routing/"+path+"?username=bob", "{}"); response.Code != 403 {
 			t.Fatalf("ordinary user accessed %s", path)
 		}
 	}
 	h.checkEngine = func(context.Context) error { return errors.New("unsupported engine") }
-	if response := routingRequestForTest(router, "admin", "POST", "/trojan/user/routing/apply", "{}"); response.Code != 409 || *restarts != 0 {
+	if response := routingRequestForTest(router, "admin", "POST", "/trojan/user/routing/apply?username=alice", "{}"); response.Code != 409 || *restarts != 0 {
 		t.Fatal("unsupported engine was restarted or marked applied")
 	}
 	h.checkEngine = func(context.Context) error { return nil }
-	if response := routingRequestForTest(router, "admin", "POST", "/trojan/user/routing/apply", "{}"); response.Code != 200 || *restarts != 1 {
+	if response := routingRequestForTest(router, "admin", "POST", "/trojan/user/routing/apply?username=alice", "{}"); response.Code != 200 || *restarts != 1 {
 		t.Fatalf("admin apply failed: %s", response.Body)
 	}
 }

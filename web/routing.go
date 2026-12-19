@@ -27,8 +27,12 @@ type routingHandlers struct {
 	listUsers func(context.Context) ([]*core.User, error)
 	// checkEngine 确认正在使用的内核支持用户路由。
 	checkEngine func(context.Context) error
-	// restart 只在管理员明确应用时调用。
-	restart func(context.Context) error
+	// probeProxy 可替换的临时节点连通性检查，不保存凭据。
+	probeProxy func(context.Context, core.RoutingProxy) proxyProbeResult
+	// checkHotReload 确认内核支持无重启路由更新。
+	checkHotReload func(context.Context) error
+	// reload 仅通过本机控制接口更新内核路由。
+	reload func(context.Context, string) error
 }
 
 // routingRequest 是允许浏览器提交的完整字段集合，不接受用户哈希。
@@ -65,18 +69,9 @@ func routingRouter(router *gin.Engine) {
 			}
 			return cfg.Mysql.RoutingUsers(ctx)
 		},
-		checkEngine: checkRoutingEngine,
-		restart: func(ctx context.Context) error {
-			if localCore != nil {
-				return localCore.Restart(ctx)
-			}
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			if err := exec.CommandContext(ctx, "systemctl", "restart", "trojan").Run(); err != nil {
-				return fmt.Errorf("重启 Trojan 服务失败：%w", err)
-			}
-			return exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "trojan").Run()
-		},
+		checkEngine:    checkRoutingEngine,
+		checkHotReload: checkRoutingHotReload,
+		reload:         reloadRoutingEngine,
 	}
 	registerRoutingRoutes(router, h)
 }
@@ -117,6 +112,7 @@ func registerRoutingRoutes(router *gin.Engine, h *routingHandlers) {
 	group.GET("", h.get)
 	group.PUT("", h.save)
 	group.POST("/validate", h.validate)
+	group.POST("/test-proxy", h.testProxy)
 	group.POST("/apply", h.apply)
 }
 
@@ -127,7 +123,15 @@ func (h *routingHandlers) session(c *gin.Context) {
 	if err != nil {
 		reason = err.Error()
 	}
-	c.JSON(http.StatusOK, gin.H{"username": h.identity(c), "is_admin": h.identity(c) == "admin", "engine_supported": err == nil, "engine_message": reason})
+	hotReloadSupported := false
+	if h.checkHotReload != nil {
+		if hotErr := h.checkHotReload(c.Request.Context()); hotErr == nil {
+			hotReloadSupported = true
+		} else if reason == "" {
+			reason = hotErr.Error()
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"username": h.identity(c), "is_admin": h.identity(c) == "admin", "engine_supported": err == nil, "hot_reload_supported": hotReloadSupported, "engine_message": reason})
 }
 
 // owner 在访问存储前确认账号归属，只有管理员能选择其他账号。
@@ -245,13 +249,17 @@ func (h *routingHandlers) save(c *gin.Context) {
 	c.JSON(http.StatusOK, routingReply{RoutingSnapshot: snapshot, Username: user.Username})
 }
 
-// apply 只允许管理员在确认内核能力后统一应用草稿。
+// apply 立即热更新当前用户并断开其旧连接，不应用其他用户草稿或中断其他用户。
 func (h *routingHandlers) apply(c *gin.Context) {
-	if h.identity(c) != "admin" {
-		c.JSON(http.StatusForbidden, gin.H{"message": "仅管理员可以应用路由变更"})
+	user, ok := h.owner(c)
+	if !ok {
 		return
 	}
-	if err := h.checkEngine(c.Request.Context()); err != nil {
+	if h.checkHotReload == nil || h.reload == nil {
+		c.JSON(http.StatusConflict, gin.H{"message": "请先升级支持热更新的二开内核，路由应用不会回退到重启服务"})
+		return
+	}
+	if err := h.checkHotReload(c.Request.Context()); err != nil {
 		c.JSON(http.StatusConflict, gin.H{"message": err.Error()})
 		return
 	}
@@ -260,9 +268,9 @@ func (h *routingHandlers) apply(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"message": "无法读取用户身份，未应用配置"})
 		return
 	}
-	if err := h.store.Apply(users, func() error { return h.restart(c.Request.Context()) }); err != nil {
+	if err = h.store.ApplyUser(user, users, func() error { return h.reload(c.Request.Context(), user.EncryptPass) }); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "路由变更已应用", "pending": false})
+	c.JSON(http.StatusOK, gin.H{"message": "当前用户路由已立即生效，该用户旧连接已断开，其他用户不受影响", "pending": false})
 }

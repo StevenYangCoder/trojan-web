@@ -17,6 +17,7 @@ instance.interceptors.response.use(response => {
     return response.data
 }, error => {
     NProgress.done()
+    if (axios.isCancel(error)) return Promise.reject(error)
     const response = error.response
     if (response?.status === 401) {
         store.commit('LOGIN_OUT')

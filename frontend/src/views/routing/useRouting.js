@@ -72,16 +72,16 @@ export function useRouting() {
       if (!validateOnly) {
         state.policy = result.policy; state.version = result.version; state.pending = result.pending; state.dirty = false
       }
-      state.message = validateOnly ? '规则检查通过。' : '配置已保存，等待管理员应用后生效。'
+      state.message = validateOnly ? '规则检查通过。' : '配置已保存，点击热更新后立即生效。'
     } catch (error) { fail(error) }
     finally { state.busy = false }
   }
 
   async function apply() {
-    try { await ElMessageBox.confirm('将应用所有用户已保存的配置并重启代理服务，现有连接会中断。', '应用路由变更', { type: 'warning', confirmButtonText: '确认应用并重启' }) }
+    try { await ElMessageBox.confirm(`将热更新用户 ${state.username} 的已保存路由，该用户的旧连接会断开，新规则立即生效；其他用户不受影响。`, '热更新当前用户路由', { type: 'info', confirmButtonText: '确认热更新', cancelButtonText: '取消' }) }
     catch { return }
     state.busy = true; state.error = ''; state.message = ''
-    try { await api.applyRouting(); state.pending = false; state.message = '已应用所有已保存的配置。' }
+    try { await api.applyRouting(params()); state.pending = false; state.message = '当前用户路由已立即生效，该用户旧连接已断开，其他用户不受影响。' }
     catch (error) { fail(error) }
     finally { state.busy = false }
   }

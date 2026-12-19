@@ -1,5 +1,5 @@
 <template>
-  <el-dialog :model-value="modelValue" :title="index < 0 ? '添加出站节点' : '编辑出站节点'" width="min(560px, 94vw)" @update:model-value="$emit('update:modelValue', $event)" @closed="form.password = ''">
+  <el-dialog :model-value="modelValue" :title="index < 0 ? '添加出站节点' : '编辑出站节点'" width="min(560px, 94vw)" @update:model-value="$emit('update:modelValue', $event)" @closed="closeEditor">
     <el-form label-position="top" @submit.prevent="save">
       <el-form-item label="节点名称"><el-input v-model="form.name" maxlength="80" placeholder="例如 jp" autofocus /></el-form-item>
       <div class="proxy-fields">
@@ -12,29 +12,58 @@
       </div>
       <el-checkbox v-model="form.udp">节点支持 UDP ASSOCIATE</el-checkbox>
       <p class="hint">类型为 SOCKS5。上游凭据仅用于连接此落地节点。</p>
+      <p class="hint">测试从当前服务器经代理访问固定 HTTPS 地址，不保存节点，不验证 UDP。</p>
+      <el-alert v-if="probeResult" :title="probeResult.message" :description="`${probeResult.target} · ${probeResult.elapsed_ms} ms`" :type="probeResult.ok ? 'success' : 'error'" :closable="false" show-icon role="status" />
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
     </el-form>
-    <template #footer><el-button @click="$emit('update:modelValue', false)">取消</el-button><el-button type="primary" @click="save">保存节点</el-button></template>
+    <template #footer><el-button :loading="testing" @click="testProxy">测试代理</el-button><el-button @click="$emit('update:modelValue', false)">取消</el-button><el-button type="primary" @click="save">保存节点</el-button></template>
   </el-dialog>
 </template>
 
 <script setup>
-import { reactive, ref, watch } from 'vue'
-const props = defineProps({ modelValue: Boolean, proxy: Object, index: Number, proxies: Array })
+import { reactive, ref, watch, onBeforeUnmount } from 'vue'
+import { testRoutingProxy } from '@/api/routing'
+const props = defineProps({ modelValue: Boolean, proxy: Object, index: Number, proxies: Array, username: String })
 const emit = defineEmits(['update:modelValue', 'save'])
 const form = reactive({})
 const error = ref('')
+const testing = ref(false), probeResult = ref(null)
+let controller = null, generation = 0
+function cancelTest() { generation++; controller?.abort(); controller = null; testing.value = false; probeResult.value = null }
+function closeEditor() { cancelTest(); form.password = '' }
+watch(form, () => { cancelTest(); error.value = '' })
+onBeforeUnmount(cancelTest)
 watch(() => props.modelValue, visible => {
+  cancelTest()
   if (!visible) return
   Object.assign(form, { name: '', type: 'socks5', server: '', port: 1080, username: '', password: '', udp: false }, props.proxy || {})
   error.value = ''
 })
+function connectionValue() {
+  const value = { ...form, name: (form.name || '').trim(), server: (form.server || '').trim() }
+  if (!value.server || /[/\s]/.test(value.server) || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535) { error.value = '请填写有效的服务器地址和端口。'; return null }
+  if ((!value.username && value.password) || new TextEncoder().encode(value.username).length > 255 || new TextEncoder().encode(value.password).length > 255) { error.value = '上游用户名和密码无效或超过 255 字节。'; return null }
+  return value
+}
+async function testProxy() {
+  if (testing.value) return
+  error.value = ''; probeResult.value = null
+  const value = connectionValue()
+  if (!value) return
+  const id = ++generation
+  controller = new AbortController(); testing.value = true
+  try {
+    const result = await testRoutingProxy(props.username, value, controller.signal)
+    if (id === generation && props.modelValue) probeResult.value = result
+  } catch (failure) {
+    if (id === generation && props.modelValue) error.value = failure?.data?.message || '代理测试请求失败，请稍后重试。'
+  } finally { if (id === generation) { testing.value = false; controller = null } }
+}
 function save() {
-  const value = { ...form, name: form.name.trim(), server: form.server.trim() }
+  const value = connectionValue()
+  if (!value) return
   if (!value.name || /[,\r\n]/.test(value.name) || ['DIRECT', 'REJECT'].includes(value.name)) { error.value = '节点名称不能为空、包含逗号或使用保留名称。'; return }
   if (props.proxies.some((other, index) => index !== props.index && other.name === value.name)) { error.value = '节点名称已经存在。'; return }
-  if (!value.server || /[/\s]/.test(value.server) || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535) { error.value = '请填写有效的服务器地址和端口。'; return }
-  if ((!value.username && value.password) || new TextEncoder().encode(value.username).length > 255 || new TextEncoder().encode(value.password).length > 255) { error.value = '上游用户名和密码无效或超过 255 字节。'; return }
   emit('save', value, props.index); emit('update:modelValue', false)
 }
 </script>

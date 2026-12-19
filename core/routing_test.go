@@ -177,3 +177,44 @@ func TestRoutingValidation(t *testing.T) {
 		t.Fatalf("missing outbound did not default to direct: %v", err)
 	}
 }
+
+// TestHotApplyOnlySelectedUser 验证只应用目标用户，其他用户草稿和运行配置均保持不变。
+func TestHotApplyOnlySelectedUser(t *testing.T) {
+	store := testRoutingStore(t)
+	alice := &User{ID: 1, Username: "alice", EncryptPass: strings.Repeat("a", 56)}
+	bob := &User{ID: 2, Username: "bob", EncryptPass: strings.Repeat("b", 56)}
+	if _, err := store.Save(alice, RoutingPolicy{Rules: []string{"MATCH,DIRECT"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(bob, RoutingPolicy{Rules: []string{"MATCH,REJECT"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	if err := store.ApplyUser(alice, []*User{alice, bob}, func() error { calls++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := store.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(root["user_routing"]), "web-user-2") || !strings.Contains(string(root["user_routing"]), "manual") {
+		t.Fatal("热更新误应用其他草稿或删除了手工路由")
+	}
+	a, _ := store.Get(alice)
+	b, _ := store.Get(bob)
+	if a.Pending || !b.Pending || calls != 1 {
+		t.Fatal("每用户应用状态错误")
+	}
+	before := string(root["user_routing"])
+	if err = store.ApplyUser(bob, []*User{alice, bob}, func() error { return errors.New("unavailable") }); err == nil {
+		t.Fatal("应报告热更新失败")
+	}
+	root, _, _ = store.read()
+	if string(root["user_routing"]) != before {
+		t.Fatal("失败未恢复原运行配置")
+	}
+	b, _ = store.Get(bob)
+	if !b.Pending {
+		t.Fatal("失败后丢失草稿待应用状态")
+	}
+}
