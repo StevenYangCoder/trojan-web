@@ -104,3 +104,5 @@ sudo TROJAN_CORE_SOURCE=/path/to/trojan-go-custom ./build/trojan update
 `TROJAN_LOCAL_MODE=1` 使用已指定的本地二开内核，网页“更新”会返回明确错误；本地开发应编译并替换 `TROJAN_CORE_BIN` 对应文件。生产服务的安装和更新仍需要服务器上的相应权限。
 
 出站与路由支持单用户热更新，要求二开内核 `v0.1.0-user-routing.2` 或更新版本。通过配置旁权限为 0600 的 Unix socket 更新，不新增监听端口。热更新立即断开当前用户的旧连接，其他用户不受影响。旧内核首次升级需要重启一次；缺少热更新能力时页面会提示升级，不会自动重启服务。
+
+从 v0.3.0 起，节点和规则修改通过单个 commit 接口自动保存并生效，页面不再提供全局保存及热更新按钮。出站自动识别 SOCKS5、HTTPS、HTTP，多协议可用时优先 SOCKS5；HTTP/HTTPS 的实际转发要求同版二开内核。

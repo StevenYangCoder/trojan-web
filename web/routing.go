@@ -29,6 +29,10 @@ type routingHandlers struct {
 	checkEngine func(context.Context) error
 	// probeProxy 可替换的临时节点连通性检查，不保存凭据。
 	probeProxy func(context.Context, core.RoutingProxy) proxyProbeResult
+	// resolveProxy 在保存前解析自动协议，不把 auto 交给内核。
+	resolveProxy func(context.Context, core.RoutingProxy) (core.RoutingProxy, error)
+	// checkOutbounds 确认内核支持 HTTP/HTTPS 出站。
+	checkOutbounds func(context.Context) error
 	// checkHotReload 确认内核支持无重启路由更新。
 	checkHotReload func(context.Context) error
 	// reload 仅通过本机控制接口更新内核路由。
@@ -71,6 +75,7 @@ func routingRouter(router *gin.Engine) {
 		},
 		checkEngine:    checkRoutingEngine,
 		checkHotReload: checkRoutingHotReload,
+		checkOutbounds: checkRoutingOutbounds,
 		reload:         reloadRoutingEngine,
 	}
 	registerRoutingRoutes(router, h)
@@ -114,6 +119,7 @@ func registerRoutingRoutes(router *gin.Engine, h *routingHandlers) {
 	group.POST("/validate", h.validate)
 	group.POST("/test-proxy", h.testProxy)
 	group.POST("/apply", h.apply)
+	group.POST("/commit", h.commit)
 }
 
 // session 返回登录身份和内核能力，不返回任何认证凭据。

@@ -376,3 +376,85 @@ func (s RoutingStore) ApplyUser(user *User, users []*User, reload func() error) 
 	}
 	return s.write(root)
 }
+
+// SaveAndApply 在同一配置锁下保存并热更新当前用户，失败恢复整个原文件和内核策略。
+func (s RoutingStore) SaveAndApply(user *User, users []*User, policy RoutingPolicy, version uint64, reload func() error) (RoutingSnapshot, error) {
+	policy, err := ValidateRouting(policy)
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	for _, node := range policy.Proxies {
+		if node.Type == "auto" {
+			return RoutingSnapshot{}, fmt.Errorf("请先完成代理协议识别")
+		}
+	}
+	serverConfigMu.Lock()
+	defer serverConfigMu.Unlock()
+	original, err := os.ReadFile(s.path())
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	root, state, err := s.read()
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	id := strconv.FormatUint(uint64(user.ID), 10)
+	if state.Entries[id].Version != version {
+		return RoutingSnapshot{}, ErrRoutingConflict
+	}
+	for _, other := range users {
+		if other.ID != user.ID && other.EncryptPass == user.EncryptPass {
+			return RoutingSnapshot{}, fmt.Errorf("当前用户与其他账号使用相同代理密码，无法隔离路由")
+		}
+	}
+	hash, err := hex.DecodeString(user.EncryptPass)
+	if err != nil || len(hash) != 28 {
+		return RoutingSnapshot{}, fmt.Errorf("用户认证身份无效")
+	}
+	active := make(map[string]json.RawMessage)
+	if raw := root["user_routing"]; len(raw) > 0 {
+		if err = json.Unmarshal(raw, &active); err != nil {
+			return RoutingSnapshot{}, fmt.Errorf("运行配置格式无效")
+		}
+	}
+	if active == nil {
+		active = make(map[string]json.RawMessage)
+	}
+	for key, raw := range active {
+		if key == "web-user-"+id || routingIdentity(raw) == user.EncryptPass {
+			delete(active, key)
+		}
+	}
+	value := struct {
+		// RoutingPolicy 是当前用户已经识别协议并校验的配置。
+		RoutingPolicy
+		// Hash 仅来自服务端数据库，不返回浏览器或上游目标。
+		Hash string `json:"hash"`
+	}{RoutingPolicy: policy, Hash: user.EncryptPass}
+	active["web-user-"+id], err = json.Marshal(value)
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	root["user_routing"], err = json.Marshal(active)
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	state.Entries[id] = routingEntry{Policy: policy, Version: version + 1, AppliedVersion: version + 1}
+	state.Revision++
+	root["web_user_routing"], err = json.Marshal(state)
+	if err != nil {
+		return RoutingSnapshot{}, err
+	}
+	if err = s.write(root); err != nil {
+		return RoutingSnapshot{}, fmt.Errorf("保存失败，配置未生效")
+	}
+	if err = reload(); err != nil {
+		if restoreErr := writeServerConfig(original, s.path()); restoreErr != nil {
+			return RoutingSnapshot{}, fmt.Errorf("热更新失败且恢复配置失败，请检查服务器配置")
+		}
+		// 应答丢失时尽力恢复内核与文件一致，不回退到服务重启。
+		reload()
+		return RoutingSnapshot{}, fmt.Errorf("热更新失败，原配置已恢复：%w", err)
+	}
+	return RoutingSnapshot{Policy: policy, Version: version + 1, Pending: false}, nil
+}

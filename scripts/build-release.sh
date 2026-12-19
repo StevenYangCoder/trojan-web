@@ -59,7 +59,8 @@ cat > "$output/RELEASE_NOTES.md" <<NOTES
 - trojan-web-frontend.tar.gz：可独立部署的 Vue 前端。
 - 管理内核固定为 StevenYangCoder/trojan-go，要求 user_routing=1。
 - 出站与路由入口：用户管理 → 编辑 → 出站与路由，新增/编辑弹窗包含“测试代理”。
-- 单用户路由热更新：立即关闭当前用户旧连接，其他用户不受影响。
+- 节点和规则修改后自动保存并热更新：立即关闭当前用户旧连接，其他用户不受影响。
+- 自动识别 SOCKS5、HTTPS、HTTP 出站，多协议可用时优先 SOCKS5。
 - 修复自动更新取到旧版的问题：按 Release 发布时间选择最新完整制品。
 - migrate.sh：识别并沿用旧 MySQL、管理账号和证书，只清理旧程序与服务后调用 install.sh。
 - install.sh：一键安装/更新脚本，首次连接现有 MySQL 和 TLS 证书，更新保留配置。

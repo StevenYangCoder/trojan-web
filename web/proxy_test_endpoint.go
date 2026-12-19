@@ -9,12 +9,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/net/proxy"
 	"trojan/core"
+	"trojan/internal/proxydial"
 )
 
 // proxyProbeTarget 固定连通性目标，不接受浏览器传入任意测试 URL。
@@ -23,8 +22,8 @@ const proxyProbeTarget = "https://www.gstatic.com/generate_204"
 // proxyProbeSlots 限制管理端同时发起的代理测试数量。
 var proxyProbeSlots = make(chan struct{}, 4)
 
-// errProxyProbeDial 标识 SOCKS5 连接、认证或 CONNECT 阶段失败，不向浏览器回传底层凭据。
-var errProxyProbeDial = errors.New("SOCKS5 connection failed")
+// errProxyProbeDial 标识 上游连接、认证或 CONNECT 阶段失败，不向浏览器回传底层凭据。
+var errProxyProbeDial = errors.New("proxy connection failed")
 
 // proxyProbeResult 描述服务器实际通过代理的 HTTPS 测试结果。
 type proxyProbeResult struct {
@@ -36,32 +35,27 @@ type proxyProbeResult struct {
 	Stage string `json:"stage"`
 	// Message 是不含凭据的用户提示。
 	Message string `json:"message"`
+	// Protocol 是实际完成上游握手的协议，不包含凭据。
+	Protocol string `json:"protocol,omitempty"`
 	// Target 是固定测试目标。
 	Target string `json:"target"`
 }
 
-// probeRoutingProxy 使用 SOCKS5 完成 HTTPS 请求，不使用系统代理、不重定向且不回退直连。
+// probeRoutingProxy 自动识别并通过上游代理完成 HTTPS 请求，不使用系统代理、不重定向且不回退直连。
 func probeRoutingProxy(ctx context.Context, node core.RoutingProxy, target string, tlsConfig *tls.Config) proxyProbeResult {
 	started := time.Now()
 	result := proxyProbeResult{Stage: "proxy", Target: target}
-	var auth *proxy.Auth
-	if node.Username != "" {
-		auth = &proxy.Auth{User: node.Username, Password: node.Password}
-	}
-	dialer, err := proxy.SOCKS5("tcp", net.JoinHostPort(node.Server, strconv.Itoa(node.Port)), auth, &net.Dialer{Timeout: 5 * time.Second})
+	node, err := resolveRoutingProxy(ctx, node)
 	if err != nil {
-		result.Message = "SOCKS5 参数无效。"
+		result.Message = err.Error()
+		result.ElapsedMS = time.Since(started).Milliseconds()
 		return result
 	}
-	contextDialer, ok := dialer.(proxy.ContextDialer)
-	if !ok {
-		result.Message = "当前环境无法执行代理测试。"
-		return result
-	}
+	result.Protocol = node.Type
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			connection, err := contextDialer.DialContext(ctx, network, address)
+			connection, err := proxydial.DialContext(ctx, proxydial.Config{Type: node.Type, Server: node.Server, Port: node.Port, Username: node.Username, Password: node.Password}, address)
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", errProxyProbeDial, err)
 			}
@@ -83,7 +77,7 @@ func probeRoutingProxy(ctx context.Context, node core.RoutingProxy, target strin
 			result.Stage = "timeout"
 			result.Message = "测试超时或已取消，请检查代理是否能访问测试目标。"
 		} else if errors.Is(err, errProxyProbeDial) {
-			result.Message = "SOCKS5 连接、认证或目标连接失败，请检查地址、端口及上游凭据。"
+			result.Message = "代理连接、认证或目标连接失败，请检查地址、端口及上游凭据。"
 		} else {
 			result.Stage = "https"
 			result.Message = "代理已建立连接，但 HTTPS 请求失败，请检查代理的外网访问和证书信任。"
@@ -98,7 +92,7 @@ func probeRoutingProxy(ctx context.Context, node core.RoutingProxy, target strin
 	}
 	result.OK = true
 	result.Stage = "complete"
-	result.Message = "代理可用，SOCKS5 与 HTTPS 访问均通过。"
+	result.Message = "代理可用，上游连接与 HTTPS 访问均通过。"
 	return result
 }
 
@@ -135,7 +129,7 @@ func (h *routingHandlers) testProxy(c *gin.Context) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"message": "代理测试繁忙，请稍后重试"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
 	probe := h.probeProxy
 	if probe == nil {

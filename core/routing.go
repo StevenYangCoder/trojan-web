@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// RoutingProxy 表示与 Trojan-Go 用户路由兼容的 SOCKS5 落地节点。
+// RoutingProxy 表示与 Trojan-Go 用户路由兼容的落地节点。
 type RoutingProxy struct {
 	// Name 是当前用户规则引用的唯一名称。
 	Name string `json:"name"`
-	// Type 当前只能是 socks5。
+	// Type 接受 socks5、http、https，auto 仅用于保存前自动识别。
 	Type string `json:"type"`
 	// Server 是上游代理的主机地址。
 	Server string `json:"server"`
@@ -43,11 +43,14 @@ func ValidateRouting(policy RoutingPolicy) (RoutingPolicy, error) {
 		if p.Name == "" || len(p.Name) > 80 || strings.TrimSpace(p.Name) != p.Name || strings.ContainsAny(p.Name, ",\r\n") || names[p.Name] {
 			return policy, fmt.Errorf("出口 %d：名称为空、重复或使用了保留名称", i+1)
 		}
-		if p.Type != "socks5" || p.Server == "" || len(p.Server) > 253 || strings.ContainsAny(p.Server, "/ \t\r\n") || p.Port < 1 || p.Port > 65535 {
-			return policy, fmt.Errorf("出口 %d：请填写 SOCKS5 主机和有效端口", i+1)
+		if (p.Type != "socks5" && p.Type != "http" && p.Type != "https" && p.Type != "auto") || p.Server == "" || len(p.Server) > 253 || strings.ContainsAny(p.Server, "/ \t\r\n") || p.Port < 1 || p.Port > 65535 {
+			return policy, fmt.Errorf("出口 %d：请填写代理主机、有效端口和支持的协议", i+1)
 		}
 		if len(p.Username) > 255 || len(p.Password) > 255 || (p.Username == "" && p.Password != "") {
 			return policy, fmt.Errorf("出口 %d：上游认证信息无效", i+1)
+		}
+		if p.Type == "http" || p.Type == "https" {
+			policy.Proxies[i].UDP = false
 		}
 		names[p.Name] = true
 	}

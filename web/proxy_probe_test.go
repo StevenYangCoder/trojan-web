@@ -212,7 +212,7 @@ func TestProxyProbeRequestOwnership(t *testing.T) {
 		body string
 		// code 是接口应返回的状态。
 		code int
-	}{{"alice", "", valid, 200}, {"bob", "?username=alice", valid, 403}, {"", "", valid, 401}, {"admin", "?username=alice", valid, 200}, {"alice", "", `{"proxy":{"type":"http","server":"192.0.2.1","port":1080}}`, 422}, {"alice", "", `{"proxy":{},"url":"http://127.0.0.1"}`, 400}} {
+	}{{"alice", "", valid, 200}, {"bob", "?username=alice", valid, 403}, {"", "", valid, 401}, {"admin", "?username=alice", valid, 200}, {"alice", "", `{"proxy":{"type":"unknown","server":"192.0.2.1","port":1080}}`, 422}, {"alice", "", `{"proxy":{},"url":"http://127.0.0.1"}`, 400}} {
 		response := routingRequestForTest(router, test.actor, "POST", "/trojan/user/routing/test-proxy"+test.query, test.body)
 		if response.Code != test.code {
 			t.Fatalf("状态错误：%d %s", response.Code, response.Body)

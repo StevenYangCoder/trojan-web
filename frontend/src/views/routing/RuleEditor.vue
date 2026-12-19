@@ -20,7 +20,7 @@
     </ol>
     <el-empty v-if="!visibleRules.length" description="尚无匹配规则，所有请求使用默认出口" :image-size="48" />
     <div class="default-rule"><label>默认出口（最后一条 MATCH）</label><el-select :model-value="defaultTarget" aria-label="默认出口" :disabled="disabled" @update:model-value="updateDefault"><el-option v-for="name in targets" :key="name" :label="name" :value="name" /></el-select></div>
-    <details class="raw-editor"><summary>直接编辑 Clash 规则</summary><el-input v-model="rawText" type="textarea" :rows="8" :disabled="disabled" aria-label="Clash 规则文本" @focus="editing = true" @blur="editing = false" @input="updateText" /><p class="hint">每行一条规则，不含 rules: 或列表前缀。最后一条必须是 MATCH。</p></details>
+    <details class="raw-editor"><summary>直接编辑 Clash 规则</summary><el-input v-model="rawText" type="textarea" :rows="8" :disabled="disabled" aria-label="Clash 规则文本" @focus="editing = true" @blur="finishText" /><p class="hint">每行一条规则，不含 rules: 或列表前缀。最后一条必须是 MATCH。完成输入并移出文本框后自动保存生效。</p></details>
   </div>
 </template>
 
@@ -47,7 +47,11 @@ function add() {
 function move(index, offset) { emit('update', moveRule(props.rules, index, offset)) }
 function remove(index) { emit('update', props.rules.filter((_, i) => i !== index)) }
 function updateDefault(name) { emit('update', setDefaultOutbound(props.rules, name)) }
-function updateText(text) { emit('update', rulesFromText(text)) }
+function finishText() {
+  editing.value = false
+  const rules = rulesFromText(rawText.value)
+  if (rules.join('\n') !== props.rules.join('\n')) emit('update', rules)
+}
 </script>
 
 <style scoped>
