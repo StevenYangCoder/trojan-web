@@ -67,7 +67,7 @@ sudo bash /tmp/trojan-web-install.sh install \
 
 ```sh
 # 固定管理端和内核的发行版本
-sudo bash install.sh update --version v0.1.0-user-routing.3 --core-version v0.1.0-user-routing.1
+sudo bash install.sh update --version v0.2.0.20261219155543 --core-version v0.2.0.20261219155543
 
 # 独立前端部署时安装纯 API 后端
 sudo bash install.sh --mode api --config /root/server.json --admin-password-file /root/trojan-admin-password --non-interactive
