@@ -5,7 +5,7 @@
 ## 查看识别结果
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/migrate.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/migrate.sh | sudo bash
 ```
 
 默认只显示原 MySQL 的地址、端口、数据库名和用户名，以及配置、证书和管理数据目录，不输出数据库密码，不停止服务或清理文件。
@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/migr
 ## 执行接管
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/migrate.sh | sudo bash -s -- --apply
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/migrate.sh | sudo bash -s -- --apply
 ```
 
 执行流程：

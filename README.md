@@ -27,7 +27,7 @@ trojan多用户管理部署程序
 一键安装，再次执行自动更新：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/install.sh | sudo bash
 ```
 
 旧 Jrohy 安装请先使用 [旧版迁移脚本](docs/migration.md)，保留原 MySQL 和管理账号后接管。

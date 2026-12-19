@@ -35,6 +35,7 @@ for arch in amd64 arm64; do
         cp docs/installation.md "$stage/INSTALLATION.md"
         cp docs/deployment.md "$stage/DEPLOYMENT.md"
         cp docs/versioning.md "$stage/VERSIONING.md"
+        cp CHANGELOG.md "$stage/CHANGELOG.md"
         cp docs/user-routing.md "$stage/USER_ROUTING.md"
         tar -czf "$output/$name.tar.gz" -C "$stage" .
     done
@@ -53,6 +54,8 @@ cat > "$output/RELEASE_NOTES.md" <<NOTES
 版本：$version
 构建时间（UTC）：$build_date
 源码提交：$commit
+
+首个正式版。完整版本说明见 CHANGELOG.md；源代码基于 main 分支发布。
 
 - trojan-web-linux-*.tar.gz：已嵌入完整 Vue 前端，运行 trojan web。
 - trojan-web-api-linux-*.tar.gz：纯后端，运行 TROJAN_WEB_API_ONLY=1 ./trojan-api web。

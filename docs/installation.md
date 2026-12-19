@@ -9,7 +9,7 @@
 在服务器上执行：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/install.sh | sudo bash
 ```
 
 首次运行会提示输入：
@@ -35,7 +35,7 @@ ssh -L 8080:127.0.0.1:8080 root@服务器地址
 重复执行安装命令会自动检测已有配置并更新；也可显式执行：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/install.sh | sudo bash -s -- update
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/install.sh | sudo bash -s -- update
 ```
 
 通过本脚本安装后，也可以使用服务器上已校验并保存的更新脚本：
@@ -54,7 +54,7 @@ sudo trojan updateWeb
 
 ```sh
 sudo chmod 600 /root/server.json /root/trojan-admin-password
-curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/dev/install.sh -o /tmp/trojan-web-install.sh
+curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/install.sh -o /tmp/trojan-web-install.sh
 sudo bash /tmp/trojan-web-install.sh install \
   --config /root/server.json \
   --admin-password-file /root/trojan-admin-password \
@@ -67,7 +67,7 @@ sudo bash /tmp/trojan-web-install.sh install \
 
 ```sh
 # 固定管理端和内核的发行版本
-sudo bash install.sh update --version v0.3.0 --core-version v0.3.0
+sudo bash install.sh update --version v1.0.0 --core-version v1.0.0
 
 # 独立前端部署时安装纯 API 后端
 sudo bash install.sh --mode api --config /root/server.json --admin-password-file /root/trojan-admin-password --non-interactive

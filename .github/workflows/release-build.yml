@@ -68,4 +68,4 @@ jobs:
           RELEASE_VERSION: ${{ github.ref_name }}
         run: |
           gh release create "$RELEASE_VERSION" release/*.tar.gz release/migrate.sh release/install.sh release/SHA256SUMS \
-            --verify-tag --prerelease --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md
+            --verify-tag --latest --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md
