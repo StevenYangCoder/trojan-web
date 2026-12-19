@@ -66,6 +66,7 @@ WEB_BIND=127.0.0.1
 WEB_PORT=8080
 WEB_MODE=bundled
 FALLBACK_PORT=18080
+FALLBACK_ENABLED=true
 CANDIDATE_CONFIG="$TASK_TEMP/config.json"
 '''
         result = subprocess.run(['bash', '-c', prelude + script], env=self.env, text=True, capture_output=True)
@@ -273,6 +274,7 @@ migration_apply
         result = self.run_shell('''source "$MIGRATION"
 MIG_TEMP="$TASK_TEMP"
 MIG_SOURCE_CONFIG="$OLD_CONFIG"
+MIG_NEW_WEB_PORT=8081
 migration_config
 ''')
         self.assertIn('original_database', result.stdout)
@@ -292,12 +294,13 @@ migration_config
 MIG_TEMP="$TASK_TEMP"
 MIG_SOURCE_CONFIG="$OLD_CONFIG"
 MIG_LEGACY_WEB_PORT=80
+MIG_NEW_WEB_PORT=80
 MIG_LEGACY_WEB_HOST=0.0.0.0
 MIG_FALLBACK_PORT=18080
 migration_config
 ''')
         retained = json.loads((self.work / 'retained-config.json').read_text())
-        self.assertEqual(retained['remote_port'], 18080)
+        self.assertEqual(retained['remote_port'], 80)
         self.assertEqual(retained['local_port'], 443)
         self.assertEqual(retained['mysql'], config['mysql'])
         self.assertEqual(retained['ssl'], config['ssl'])
@@ -306,11 +309,38 @@ migration_config
 MIG_TEMP="$TASK_TEMP"
 MIG_SOURCE_CONFIG="$OLD_CONFIG"
 MIG_LEGACY_WEB_PORT=80
+MIG_NEW_WEB_PORT=8080
 MIG_LEGACY_WEB_HOST=192.0.2.1
 MIG_FALLBACK_PORT=18080
 migration_config
 ''')
         self.assertEqual(json.loads((self.work / 'retained-config.json').read_text())['remote_port'], 80)
+
+    def test_migration_detects_original_management_endpoint(self):
+        self.env['MIGRATION'] = str(REPO / 'migrate.sh')
+        result = self.run_shell('''source "$MIGRATION"
+systemctl() { printf '%s' '{ path=/usr/local/bin/trojan ; argv[]=/usr/local/bin/trojan web --host 127.0.0.1 --port 8081 ; }'; }
+migration_detect_web_port
+printf '%s:%s' "$MIG_NEW_WEB_HOST" "$MIG_NEW_WEB_PORT"
+''')
+        self.assertEqual(result.stdout, '127.0.0.1:8081')
+
+    def test_explicit_migration_management_port_updates_only_matching_fallback(self):
+        source = self.work / 'config.json'
+        source.write_text(json.dumps({'mysql': {'enabled': True, 'database': 'same', 'server_addr': '127.0.0.1', 'username': 'same'}, 'local_port': 8443, 'remote_addr': '127.0.0.1', 'remote_port': 8081}))
+        self.env['MIGRATION'] = str(REPO / 'migrate.sh')
+        self.env['OLD_CONFIG'] = str(source)
+        self.run_shell('''source "$MIGRATION"
+MIG_TEMP="$TASK_TEMP"
+MIG_SOURCE_CONFIG="$OLD_CONFIG"
+MIG_LEGACY_WEB_HOST=127.0.0.1
+MIG_LEGACY_WEB_PORT=8081
+MIG_NEW_WEB_PORT=8082
+migration_config
+''')
+        retained = json.loads((self.work / 'retained-config.json').read_text())
+        self.assertEqual(retained['remote_port'], 8082)
+        self.assertEqual(retained['local_port'], 8443)
 
     def test_piped_entrypoints_and_file_entrypoints_show_help(self):
         for name in ('install.sh', 'migrate.sh'):
@@ -329,6 +359,15 @@ migration_config
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, 'sourced-only')
                 self.assertEqual(result.stderr, '')
+
+    def test_migration_style_install_adds_no_fallback_listener(self):
+        self.old_install()
+        self.candidates()
+        self.run_shell('ACTION=update\nFALLBACK_ENABLED=false\nWEB_PORT=8081\ntrap cleanup EXIT\nhealth_check() { return 0; }\napply_install\n')
+        self.assertIn('--port 8081', (self.root / 'etc/systemd/system/trojan-web.service').read_text())
+        self.assertNotIn('trojan-fallback.service', (self.root / 'etc/systemd/system/trojan.service').read_text())
+        self.assertFalse(json.loads(self.state.read_text())['trojan-fallback']['active'])
+        self.assertEqual(json.loads((self.root / 'etc/trojan-web/install-state.json').read_text())['fallback_enabled'], 'false')
 
     def test_update_rejects_config_overwrite(self):
         self.old_install()

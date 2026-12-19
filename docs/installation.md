@@ -86,6 +86,8 @@ sudo bash install.sh check
 sudo bash install.sh update --no-start
 ```
 
+`--no-fallback` 用于迁移旧服务：不新增固定回落监听，后续更新沿用该设置。旧版接管默认自动使用原管理地址和端口，详见迁移文档。
+
 `--no-start` 会恢复安装前已有服务的启用和运行状态；首次安装时保留为未启用、未启动。若原先两个服务都运行，仍执行更新后的健康检查。
 
 脚本自动安装缺失的 `curl`、`python3`、`tar`、`unzip`、`coreutils` 和 `util-linux` 依赖，支持 apt、dnf 和 yum。不修改现有防火墙规则或自动申请证书；服务启动仍沿用管理程序既有的端口处理逻辑。

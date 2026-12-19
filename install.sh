@@ -23,6 +23,7 @@ WEB_BIND=''
 WEB_PORT=''
 WEB_MODE=''
 FALLBACK_PORT=''
+FALLBACK_ENABLED=''
 NON_INTERACTIVE=0
 NO_START=0
 
@@ -57,6 +58,7 @@ usage() {
   --fallback-port PORT          本机固定回落页面端口，首次默认 18080
   --mode bundled|api            内嵌前端或纯后端，默认 bundled
   --non-interactive             禁止提示，首次安装必须提供配置和管理员密码文件
+  --no-fallback                  不新增固定回落服务，保留已有回落端口
   --no-start                    安装文件及服务但不启动，已有服务会恢复原启用状态
   -h, --help                    查看帮助
 示例：bash install.sh
@@ -82,6 +84,7 @@ parse_args() {
                 esac
                 shift 2 ;;
             --non-interactive) NON_INTERACTIVE=1; shift ;;
+            --no-fallback) FALLBACK_ENABLED=false; shift ;;
             --no-start) NO_START=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) die "不支持的参数：$1" ;;
@@ -189,6 +192,8 @@ load_settings() {
     [[ -n "$WEB_PORT" ]] || WEB_PORT="$(read_setting port 8080)"
     [[ -n "$WEB_MODE" ]] || WEB_MODE="$(read_setting mode bundled)"
     [[ -n "$FALLBACK_PORT" ]] || FALLBACK_PORT="$(read_setting fallback_port 18080)"
+    [[ -n "$FALLBACK_ENABLED" ]] || FALLBACK_ENABLED="$(read_setting fallback_enabled true)"
+    case "$FALLBACK_ENABLED" in True|true|1) FALLBACK_ENABLED=true ;; False|false|0) FALLBACK_ENABLED=false ;; *) die '回落服务启用状态无效' ;; esac
     [[ "$WEB_MODE" == bundled || "$WEB_MODE" == api ]] || die '--mode 只能为 bundled 或 api'
     python3 - "$WEB_BIND" "$WEB_PORT" "$FALLBACK_PORT" <<'PY'
 import ipaddress,sys
@@ -322,7 +327,7 @@ cleanup() {
 
 # write_services 为回落、代理和管理服务固定配置路径，不引入上游安装脚本。
 write_services() {
-    local api_only=0
+    local api_only=0 core_dependencies=trojan-web.service
     [[ "$WEB_MODE" != api ]] || api_only=1
     python3 - "$ENV_FILE" "$CONFIG_FILE" "$CORE_BIN" "$DATA_DIR" "$api_only" <<'PYENV'
 import pathlib,sys
@@ -333,6 +338,8 @@ lines=path.read_text().splitlines() if path.exists() else []
 kept=[line for line in lines if line.split('=',1)[0].strip() not in managed]
 path.write_text('\n'.join(kept+[f'{key}={value}' for key,value in managed.items()])+'\n')
 PYENV
+    if [[ "$FALLBACK_ENABLED" == true ]]; then
+        core_dependencies=trojan-fallback.service
     cat > "$FALLBACK_UNIT" <<UNIT
 [Unit]
 Description=Local Trojan HTTP fallback page
@@ -348,11 +355,12 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 UNIT
+    fi
     cat > "$CORE_UNIT" <<UNIT
 [Unit]
 Description=Custom Trojan-Go proxy
-After=network-online.target trojan-fallback.service
-Wants=network-online.target trojan-fallback.service
+After=network-online.target $core_dependencies
+Wants=network-online.target $core_dependencies
 [Service]
 Type=simple
 EnvironmentFile=$ENV_FILE
@@ -367,8 +375,8 @@ UNIT
     cat > "$WEB_UNIT" <<UNIT
 [Unit]
 Description=Custom Trojan web management
-After=network-online.target trojan.service
-Wants=network-online.target trojan.service
+After=network-online.target
+Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=$ENV_FILE
@@ -380,7 +388,8 @@ UMask=0077
 WantedBy=multi-user.target
 UNIT
     chmod 600 "$ENV_FILE"
-    chmod 644 "$CORE_UNIT" "$WEB_UNIT" "$FALLBACK_UNIT"
+    chmod 644 "$CORE_UNIT" "$WEB_UNIT"
+    if [[ -f "$FALLBACK_UNIT" ]]; then chmod 644 "$FALLBACK_UNIT"; fi
 }
 
 # health_check 同时检查内核监听和带鉴权管理服务，失败会触发回滚。
@@ -391,7 +400,7 @@ health_check() {
     [[ "$host" != :: ]] || host=::1
     [[ "$host" != *:* ]] || host="[$host]"
     for attempt in {1..20}; do
-        if systemctl is-active --quiet trojan-fallback && systemctl is-active --quiet trojan && systemctl is-active --quiet trojan-web && \
+        if { [[ "$FALLBACK_ENABLED" == false ]] || systemctl is-active --quiet trojan-fallback; } && systemctl is-active --quiet trojan && systemctl is-active --quiet trojan-web && \
             curl --noproxy '*' --fail --silent --max-time 2 "http://$host:$WEB_PORT/api/auth/check" >/dev/null && \
             python3 - "$CONFIG_FILE" 2>/dev/null <<'PY'
 import json,socket,sys
@@ -434,20 +443,25 @@ apply_install() {
     write_services
     systemctl daemon-reload
     if [[ "$NO_START" == 0 ]]; then
-        systemctl enable trojan-fallback trojan trojan-web
-        systemctl start trojan-fallback
-        systemctl start trojan
+        systemctl reset-failed trojan trojan-web
+        if [[ "$FALLBACK_ENABLED" == true ]]; then
+            systemctl reset-failed trojan-fallback
+            systemctl enable trojan-fallback
+            systemctl start trojan-fallback
+        elif [[ -f "$FALLBACK_UNIT" ]]; then systemctl disable trojan-fallback; fi
+        systemctl enable trojan trojan-web
         systemctl start trojan-web
+        systemctl start trojan
         health_check
     else
         # 离线更新仍恢复原本运行的服务，避免一次更新意外长期停服。
         restore_services
         if [[ "$WAS_WEB_ACTIVE" == 1 && "$WAS_CORE_ACTIVE" == 1 ]]; then health_check; fi
     fi
-    python3 - "$STATE_FILE" "$WEB_VERSION" "$CORE_VERSION" "$WEB_BIND" "$WEB_PORT" "$WEB_MODE" "$FALLBACK_PORT" <<'PY'
+    python3 - "$STATE_FILE" "$WEB_VERSION" "$CORE_VERSION" "$WEB_BIND" "$WEB_PORT" "$WEB_MODE" "$FALLBACK_PORT" "$FALLBACK_ENABLED" <<'PY'
 import json,os,pathlib,sys
 path=pathlib.Path(sys.argv[1]);temp=path.with_suffix('.next')
-temp.write_text(json.dumps(dict(zip(('web_version','core_version','bind','port','mode','fallback_port'),sys.argv[2:])),indent=2)+'\n');os.replace(temp,path)
+temp.write_text(json.dumps(dict(zip(('web_version','core_version','bind','port','mode','fallback_port','fallback_enabled'),sys.argv[2:])),indent=2)+'\n');os.replace(temp,path)
 PY
     TRANSACTION=0
     SERVICES_STOPPED=0
