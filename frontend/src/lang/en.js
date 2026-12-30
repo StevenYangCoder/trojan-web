@@ -1,5 +1,8 @@
 export default {
     console: {
+        language: 'Language',
+        homeSettings: 'Home settings',
+        title: 'Console',
         dark: 'Switch to dark mode',
         light: 'Switch to light mode',
         directory: 'Users',

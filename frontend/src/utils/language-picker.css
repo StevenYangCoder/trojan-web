@@ -1,0 +1,46 @@
+.locale-picker {
+  --locale-bg:#fff;
+  --locale-ink:#172033;
+  --locale-muted:#647084;
+  --locale-edge:#dfe4ed;
+  --locale-hover:#f1f4fa;
+  --locale-accent:#2c61d5;
+  position:relative;
+  font:13px/1.4 system-ui,sans-serif;
+  color:var(--locale-ink);
+}
+.dark .locale-picker { --locale-bg:#171b23; --locale-ink:#edf2fc; --locale-muted:#9aa7bc; --locale-edge:#303846; --locale-hover:#222b3a; --locale-accent:#9dbdff; }
+.locale-picker summary {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  height:36px;
+  padding:0 9px;
+  border:1px solid transparent;
+  border-radius:7px;
+  cursor:pointer;
+  list-style:none;
+  user-select:none;
+}
+.locale-picker summary::-webkit-details-marker { display:none; }
+.locale-picker summary svg { width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5; }
+.locale-picker summary .locale-chevron { width:12px;height:12px;color:var(--locale-muted);transition:transform .15s; }
+.locale-picker[open] summary { border-color:var(--locale-edge);background:var(--locale-hover); }
+.locale-picker[open] .locale-chevron { transform:rotate(180deg); }
+.locale-picker summary:hover { background:var(--locale-hover); }
+.locale-menu { position:absolute;top:calc(100% + 10px);right:0;z-index:30;width:220px;border:1px solid var(--locale-edge);border-radius:12px;padding:6px;background:var(--locale-bg);box-shadow:0 12px 35px #0003; }
+.locale-caption { padding:8px 10px 10px;color:var(--locale-muted);font-size:11px; }
+.locale-picker .locale-menu button {
+  display:flex;align-items:center;gap:12px;
+  width:100%;height:auto;min-height:54px;padding:10px;
+  margin:2px 0;border:0;border-radius:7px;
+  background:transparent;color:var(--locale-ink);
+  text-align:left;font:500 13px/1.4 system-ui;cursor:pointer;
+  box-shadow:none;
+}
+.locale-picker .locale-menu button:hover,
+.locale-picker .locale-menu button[aria-pressed=true] { background:var(--locale-hover); }
+.locale-menu .locale-code { display:grid;place-items:center;flex:none;width:30px;height:30px;border:1px solid var(--locale-edge);border-radius:7px;color:var(--locale-muted);font-size:11px; }
+.locale-menu small { display:block;font-size:11px;font-weight:400;color:var(--locale-muted);margin-top:3px; }
+.locale-check { margin-left:auto;color:var(--locale-accent);font-size:16px; }
+.locale-picker :focus-visible { outline:2px solid var(--locale-accent);outline-offset:2px; }

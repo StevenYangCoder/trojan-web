@@ -197,6 +197,7 @@ func registerSessionRoutes(r *gin.Engine, authMiddleware *jwt.GinJWTMiddleware, 
 			c.JSON(200, gin.H{"code": 200, "message": "success", "data": gin.H{"title": "登录"}})
 		}
 	})
+	r.GET("/auth/homepage", publicHome)
 	r.POST("/auth/login", authMiddleware.LoginHandler)
 	r.POST("/auth/register", registerAdmin)
 	authO := r.Group("/auth")
@@ -213,13 +214,19 @@ func registerSessionRoutes(r *gin.Engine, authMiddleware *jwt.GinJWTMiddleware, 
 			if result == "" {
 				c.JSON(201, newInstall)
 			} else {
-				title, _ := get("login_title")
+				home, homeErr := readHome(get)
+				if homeErr != nil {
+					c.AbortWithStatus(503)
+					return
+				}
+				title := home.Title
 				c.JSON(200, gin.H{
 					"code":    200,
 					"message": "success",
 					"data": map[string]string{
 						"username": RequestUsername(c),
 						"title":    title,
+						"title_en": home.TitleEN,
 					},
 				})
 			}

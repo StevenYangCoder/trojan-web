@@ -138,6 +138,8 @@ func commonRouter(router *gin.Engine) {
 	common := router.Group("/common")
 	common.Use(requireAdmin)
 	{
+		common.GET("/homepage", manageHome)
+		common.PUT("/homepage", manageHome)
 		common.GET("/version", func(c *gin.Context) {
 			c.JSON(200, controller.Version())
 		})

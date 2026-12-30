@@ -63,12 +63,12 @@ body:has(.entry) { margin:0; }
   height:1px;
   background:linear-gradient(90deg,transparent,var(--focus),transparent);
 }
-.entry h1 { margin:20px 0 30px; font-size:24px; line-height:1.35; font-weight:600; text-align:center; }
+.entry h1 { margin:0 0 30px; font-size:24px; line-height:1.35; font-weight:600; text-align:center; }
 .entry label { display:block; margin:19px 0 8px; font-weight:500; }
 .entry .field {
   display:flex;
   align-items:center;
-  gap:11px;
+  gap:6px;
   color:var(--secondary);
   padding-left:14px;
   border:1px solid var(--edge);
@@ -78,24 +78,11 @@ body:has(.entry) { margin:0; }
 }
 .entry .field:focus-within { border-color:var(--focus); box-shadow:0 0 0 3px #608bff18; }
 .entry svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
-.entry .symbol {
-  width:52px;
-  height:52px;
-  display:grid;
-  place-items:center;
-  margin:auto;
-  color:var(--focus);
-  border-radius:15px;
-  border:1px solid var(--edge);
-  background:linear-gradient(160deg,#7b9eef20,transparent);
-  box-shadow:inset 0 1px 1px #ffffff15,0 5px 14px #0001;
-}
-.entry .symbol svg { width:28px; height:28px; }
-.entry input { font:inherit; width:100%; min-width:0; color:var(--fg); background:none; border:0; outline:none; padding:13px 0; border-radius:8px; }
+.entry input { font:inherit; width:100%; min-width:0; color:var(--fg); background:none; border:0; outline:none; padding:13px 12px; border-radius:8px; }
 .entry input::placeholder { color:var(--secondary); }
 .entry button { display:flex; align-items:center; justify-content:center; cursor:pointer; border:0; font:inherit; }
 .entry .reveal, .entry .appearance { background:none; color:var(--secondary); width:44px; height:44px; flex:none; }
-.entry .appearance { position:absolute; top:18px; right:20px; border:1px solid var(--edge); border-radius:50%; width:38px; height:38px; }
+.entry .appearance { border:1px solid var(--edge); border-radius:50%; width:38px; height:38px; }
 .entry .reveal:hover, .entry .appearance:hover { color:var(--fg); }
 .entry form > button { margin-top:28px; background:var(--action); color:var(--action-text); font-weight:600; height:46px; width:100%; border-radius:8px; gap:10px; transition:opacity .15s; }
 .entry form > button:hover { opacity:.87; }
@@ -107,3 +94,34 @@ body:has(.entry) { margin:0; }
   .entry input { font-size:16px; }
   .entry form { padding-block:30px; }
 }
+/* 首屏保留介绍与登录两栏，后续内容使用整行，避免为登录框永久预留右栏。 */
+.entry.with-content {
+  grid-template-columns:minmax(0,660px) minmax(320px,408px);
+  justify-content:center;
+  align-content:start;
+  align-items:start;
+  column-gap:clamp(32px,6vw,100px);
+  row-gap:40px;
+  padding-inline:clamp(24px,5vw,80px);
+}
+.entry.with-content form { grid-column:2;grid-row:1;align-self:start;margin-block:8px; }
+.public-sections { display:contents; }
+.public-sections article { grid-column:1/-1;min-width:0;padding-block:8px; }
+.public-sections article:first-child { grid-column:1;grid-row:1; }
+.public-sections article + article { border-top:1px solid var(--edge);padding-top:32px; }
+.public-sections h2 { font-size:22px;line-height:1.5;color:var(--fg);margin:0 0 12px;overflow-wrap:anywhere; }
+.entry .public-sections .home-plain { white-space:pre-wrap;overflow-wrap:anywhere;color:var(--secondary);font-size:15px;line-height:1.9;margin:0;max-width:76ch; }
+@media(max-width:850px) {
+  .entry.with-content { display:flex;flex-direction:column;gap:32px; }
+  .entry.with-content form { align-self:center; }
+  .public-sections article { width:min(100%,660px);align-self:center; }
+}
+
+.entry-tools { position:absolute; top:18px; right:20px; display:flex; align-items:center; gap:10px; }
+.entry input:autofill { -webkit-text-fill-color:var(--fg); box-shadow:0 0 0 100px var(--field) inset; }
+.entry input:focus-visible { outline:none; }
+.entry .locale-picker .locale-menu button { justify-content:flex-start;padding:10px;margin:2px 0;background:transparent;color:var(--locale-ink);font-weight:500; }
+.entry .locale-picker .locale-menu button:hover,
+.entry .locale-picker .locale-menu button[aria-pressed=true] { background:var(--locale-hover); }
+.entry .locale-picker summary svg { width:16px;height:16px; }
+.entry .locale-picker summary .locale-chevron { width:12px;height:12px; }

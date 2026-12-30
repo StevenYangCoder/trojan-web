@@ -1,6 +1,6 @@
 <template>
   <div class="navbar">
-    <ConsoleBrand class="desktop-brand" />
+    <span class="console-title">{{ docTitle || $t('console.title') }}</span>
     <nav class="top-nav" :aria-label="$t('console.navigation')">
       <router-link v-if="isAdmin" to="/dashboard"><el-icon><Grid /></el-icon>{{ $t('route.dashboard') }}</router-link>
       <router-link v-if="isAdmin" to="/trojan/"><el-icon><Monitor /></el-icon>{{ $t('route.trojan') }}</router-link>
@@ -11,35 +11,28 @@
     <breadcrumb class="breadcrumb-container" />
 
     <div class="right-menu">
+        <LanguagePicker :language="$i18n.locale" @change="handleSetLanguage" />
         <el-button text circle :icon="dark ? Sunny : Moon" :title="appearanceLabel" :aria-label="appearanceLabel" @click="toggleTheme" />
         <div>
-            <el-dropdown trigger="click" >
+            <el-dropdown trigger="click" popper-class="settings-menu">
                 <el-button class="settings-trigger" :aria-label="$t('console.settings')" :icon="Setting" text>
                     <span>{{ $t('console.settings') }}</span><el-icon><ArrowDown /></el-icon>
                 </el-button>
                 <template #dropdown>
-                    <el-dropdown-menu>
-                        <el-dropdown-item @click="systemVersion(); versionVisible=true">{{ $t('navbar.version') }}</el-dropdown-item>
-                        <el-dropdown placement='right-start' class="el-dropdown-menu__item" v-if="isAdmin">
-                            <span>
-                                {{ $t('navbar.setting') }}
-                            </span>
-                            <template #dropdown>
-                                <el-dropdown-menu>
-                                    <el-dropdown-item @click="$refs.publicSettings.open()">{{ $t('navbar.publicSettings') }}</el-dropdown-item>
-                                    <el-dropdown-item @click="getTitle(); loginVisible=true">{{ $t('navbar.title') }}</el-dropdown-item>
-                                    <el-dropdown-item @click="dialogVisible=true">{{ $t('navbar.password') }}</el-dropdown-item>
-                                    <el-dropdown-item @click="getRules(); rulesVisible=true">{{ $t('navbar.clashRules') }}</el-dropdown-item>
-                                    <el-dropdown-item @click="importExportVisible=true">{{ $t('navbar.importExport') }}</el-dropdown-item>
-                                    <el-dropdown-item @click="getResetDay(); resetDayVisible=true">{{ $t('navbar.resetDay') }}</el-dropdown-item>
-                                </el-dropdown-menu>
-                            </template>
-                        </el-dropdown>
-                        <el-dropdown-item @click="handleSetLanguage('zh')" divided>中文</el-dropdown-item>
-                        <el-dropdown-item @click="handleSetLanguage('en')">English</el-dropdown-item>
-                    </el-dropdown-menu>
+                  <el-dropdown-menu>
+                    <template v-if="isAdmin">
+                      <el-dropdown-item :icon="House" @click="$refs.homeSettings.open()">{{ $t('console.homeSettings') }}</el-dropdown-item>
+                      <el-dropdown-item :icon="Setting" @click="$refs.publicSettings.open()">{{ $t('navbar.publicSettings') }}</el-dropdown-item>
+                      <el-dropdown-item :icon="Lock" @click="dialogVisible=true">{{ $t('navbar.password') }}</el-dropdown-item>
+                      <el-dropdown-item :icon="Document" @click="getRules(); rulesVisible=true">{{ $t('navbar.clashRules') }}</el-dropdown-item>
+                      <el-dropdown-item :icon="Upload" @click="importExportVisible=true">{{ $t('navbar.importExport') }}</el-dropdown-item>
+                      <el-dropdown-item :icon="Calendar" @click="getResetDay(); resetDayVisible=true">{{ $t('navbar.resetDay') }}</el-dropdown-item>
+                    </template>
+                    <el-dropdown-item :icon="InfoFilled" :divided="isAdmin" @click="systemVersion(); versionVisible=true">{{ $t('navbar.version') }}</el-dropdown-item>
+                  </el-dropdown-menu>
                 </template>
             </el-dropdown>
+            <HomeSettings v-if="isAdmin" ref="homeSettings" />
             <PublicSettings v-if="isAdmin" ref="publicSettings" />
             <el-dialog :modal="false" :title="$t('navbar.changeTitle')" v-model="loginVisible" :width="dialogWidth">
                 <el-input type="text" v-model="title" :placeholder="$t('navbar.inputTitle')" @keyup.enter="handleLoginInfo"/>
@@ -116,9 +109,10 @@
 
 <script>
 import { ElMessage } from "element-plus"
-import ConsoleBrand from '@/components/ConsoleBrand.vue'
+import HomeSettings from './HomeSettings.vue'
 import { setDark } from '@/appearance.js'
-import { Sunny, Moon, Grid, Monitor, User, Setting, ArrowDown, SwitchButton } from '@element-plus/icons-vue'
+import LanguagePicker from '@/components/LanguagePicker.vue'
+import { House, Lock, Document, Upload, Calendar, InfoFilled, Sunny, Moon, Grid, Monitor, User, Setting, ArrowDown, SwitchButton } from '@element-plus/icons-vue'
 import { mapGetters, mapState } from 'vuex'
 import Breadcrumb from '@/components/Breadcrumb'
 import PublicSettings from './PublicSettings.vue'
@@ -126,14 +120,15 @@ import Hamburger from '@/components/Hamburger'
 import CryptoJS from 'crypto-js'
 import { apiURL } from '@/utils/endpoints.mjs'
 import { sleep } from '@/utils/common'
-import { resetPass, logout } from '@/api/permission'
+import { homeText } from '@/utils/home-locale.mjs'
+import { resetPass, logout, loginUser } from '@/api/permission'
 import { version, setLoginInfo, getClashRules, setClashRules, resetClashRules } from '@/api/common'
 import { getResetDay, updateResetDay } from '@/api/data'
 
 export default {
     setup() {
         return {
-            Sunny, Moon, Setting, SwitchButton
+            House, Lock, Document, Upload, Calendar, InfoFilled, Sunny, Moon, Setting, SwitchButton
         }
     },
     data() {
@@ -177,7 +172,7 @@ export default {
         }
     },
     components: {
-        ConsoleBrand, Grid, Monitor, User, ArrowDown,
+        LanguagePicker, HomeSettings, Grid, Monitor, User, ArrowDown,
         PublicSettings,
         Breadcrumb,
         Hamburger
@@ -212,9 +207,17 @@ export default {
             this.dark = !this.dark
             setDark(this.dark)
         },
-        handleSetLanguage(lang) {
+        async handleSetLanguage(lang) {
+            localStorage.setItem('language', lang)
+            document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
             this.$i18n.locale = lang
             this.$store.dispatch('app/setLanguage', lang)
+            try {
+                const result = await loginUser()
+                const title = homeText(result.data, lang === 'en', 'title') || this.$t('console.title')
+                document.title = title
+                this.$store.commit('SET_TITLE', title)
+            } catch { /* 请求层显示错误。 */ }
             ElMessage({
                 message: lang === 'zh' ? '切换语言成功' : 'Switch Language Success',
                 type: 'success'

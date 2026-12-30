@@ -274,7 +274,7 @@ h2, .panel-head b { font-size:16px; }
   }
 }
 .mobile .navbar {
-  .desktop-brand, .top-nav { display:none; }
+  .console-title, .top-nav { display:none; }
   padding-inline:12px;
 }
 .app-main .nested-path.el-breadcrumb { margin:0 0 18px; line-height:1.6; }
@@ -301,3 +301,11 @@ h2, .panel-head b { font-size:16px; }
 .dark .el-switch.is-checked .el-switch__core { background:#3565c9; border-color:#3565c9; }
 .dark .qrcodeCenter { background:#fff; }
 .usage-strip strong, .usage-strip .user-link { letter-spacing:-.025em; font-variant-numeric:tabular-nums; }
+
+.console-title { font-size:17px; font-weight:600; max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidebar-title { display:flex; align-items:center; height:76px; padding-inline:20px; font-size:17px; color:#eef3ff; }
+
+.settings-menu .el-dropdown-menu { min-width:200px; padding:7px; }
+.settings-menu .el-dropdown-menu__item { border-radius:6px; display:flex; align-items:center; gap:10px; padding:10px 12px; line-height:22px; }
+.settings-menu .el-dropdown-menu__item .el-icon { margin:0; color:var(--muted); font-size:16px; }
+.settings-menu .el-dropdown-menu__item--divided { margin-top:6px; }

@@ -1,12 +1,16 @@
+import { mountLanguagePicker } from './utils/language-picker'
+import { localizeHome } from './utils/home-locale.mjs'
 import './entry.css'
+import { mountHomeBody } from './utils/home-html.mjs'
 import { setDark } from './appearance.js'
 import sha224 from 'crypto-js/sha224'
 const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
 const root = document.querySelector('#app')
-const english = (localStorage.getItem('language') || navigator.language).startsWith('en')
+let english = (localStorage.getItem('language') || navigator.language).startsWith('en')
+document.documentElement.lang = english ? 'en' : 'zh-CN'
 const t = (zh, en) => english ? en : zh
-const loginTitle = t('登录', 'Sign in')
+let loginTitle = t('登录', 'Sign in')
 const failure = t('无法连接服务，请稍后重试', 'Unable to connect. Please try again.')
 const endpoint = path => apiBase + '/auth/' + path
 
@@ -44,17 +48,39 @@ async function openSession(token) {
 }
 
 async function start() {
-    const token = localStorage.getItem('token')
-    if (token && await openSession(token)) return
-    localStorage.removeItem('token')
-    localStorage.removeItem('docTitle')
-    localStorage.removeItem('type')
-    history.replaceState(null, '', location.pathname)
-    const response = await fetch(endpoint('check'), { cache: 'no-store' })
-    if (!response.ok) throw new Error()
-    const setup = (await response.json()).code === 201
+    const previewMode = new URLSearchParams(location.search).get('home-preview') === '1'
+    let setup = false
+    let home
+    if (previewMode) {
+        const payload = await new Promise(resolve => {
+            const receive = event => {
+                if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'home-preview') return
+                window.removeEventListener('message', receive)
+                resolve(event.data)
+            }
+            window.addEventListener('message', receive)
+        })
+        english = payload.language === 'en'
+        loginTitle = t('登录', 'Sign in')
+        document.documentElement.lang = english ? 'en' : 'zh-CN'
+        document.documentElement.classList.toggle('dark', payload.dark)
+        home = localizeHome(payload.content, english)
+    } else {
+        const token = localStorage.getItem('token')
+        if (token && await openSession(token)) return
+        localStorage.removeItem('token')
+        localStorage.removeItem('docTitle')
+        localStorage.removeItem('type')
+        history.replaceState(null, '', location.pathname)
+        const response = await fetch(endpoint('check'), { cache: 'no-store' })
+        if (!response.ok) throw new Error()
+        setup = (await response.json()).code === 201
+        const homeResponse = await fetch(endpoint('homepage'), { cache: 'no-store' })
+        if (!homeResponse.ok) throw new Error()
+        home = localizeHome(await homeResponse.json(), english)
+    }
     const title = setup ? t('设置管理员密码', 'Set administrator password') : loginTitle
-    document.title = title
+    document.title = home.title || title
     const icon = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`
     const field = (name, label, placeholder, autocomplete, path) => `
         <label for="${name}">${label}</label>
@@ -66,9 +92,11 @@ async function start() {
         </div>`
     const lock = 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2M8 10V7a4 4 0 0 1 8 0v3m-4 4v3'
     root.innerHTML = `<main class="entry">
-        <button type="button" class="appearance"></button>
+        <div class="entry-tools">
+          <div class="language-host"></div>
+          <button type="button" class="appearance"></button>
+        </div>
         <form>
-            <div class="symbol">${icon('M12 2 21 6v6c0 4-4 8-9 10-5-2-9-6-9-10V6Z M9 12l2 2 4-5')}</div>
             <h1>${setup ? title : t('账号登录','Sign in')}</h1>
             ${setup ? '' : field('username',t('用户名','Username'),t('请输入用户名','Enter your username'),'username','M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0')}
             ${field('password',t('密码','Password'),t('请输入密码','Enter your password'), setup ? 'new-password' : 'current-password',lock)}
@@ -77,6 +105,24 @@ async function start() {
             <button type="submit">${setup ? t('保存', 'Save') : loginTitle}${icon('M4 12h16m-7-7 7 7-7 7')}</button>
         </form>
     </main>`
+    // 标题保持纯文本，正文经过清理并在隔离文档中展示。
+    if (!setup && home.title) root.querySelector('h1').textContent = home.title
+    const sections = document.createElement('section')
+    sections.className = 'public-sections'
+    sections.setAttribute('aria-label', t('首页内容','Home content'))
+    for (const item of (home.sections || []).filter(item => item.enabled !== false)) {
+        const article = document.createElement('article')
+        const heading = document.createElement('h2')
+        const body = document.createElement('div')
+        heading.textContent = item.title
+        mountHomeBody(body, item.body, item.title)
+        article.append(heading, body)
+        sections.append(article)
+    }
+    if (!setup && sections.childElementCount) {
+        root.querySelector('main').classList.add('with-content')
+        root.querySelector('main').append(sections)
+    }
     const form = root.querySelector('form')
     const error = form.querySelector('p')
     const button = form.querySelector('button[type=submit]')
@@ -89,6 +135,10 @@ async function start() {
     }
     reveal.onclick = () => showPassword(input.type === 'password')
     showPassword(false)
+    mountLanguagePicker(root.querySelector('.language-host'), english ? 'en' : 'zh', lang => {
+        localStorage.setItem('language', lang)
+        location.reload()
+    })
     const appearance = root.querySelector('.appearance')
     function updateAppearance() {
         const dark = document.documentElement.classList.contains('dark')
@@ -102,6 +152,12 @@ async function start() {
     appearance.onclick = () => {
         setDark(!document.documentElement.classList.contains('dark'))
         updateAppearance()
+    }
+    if (previewMode) {
+        root.querySelector('.entry-tools').inert = true
+        form.inert = true
+        form.onsubmit = event => event.preventDefault()
+        return
     }
     form.onsubmit = async event => {
         event.preventDefault()

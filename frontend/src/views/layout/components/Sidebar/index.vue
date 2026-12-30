@@ -1,6 +1,6 @@
 <template>
   <div class="has-logo">
-    <ConsoleBrand />
+    <span class="sidebar-title">{{ $store.state.docTitle || $t('console.title') }}</span>
     <el-scrollbar wrap-class="scrollbar-wrapper">
       <el-menu
         :default-active="activeMenu"
@@ -20,11 +20,10 @@
 
 <script>
 import { mapGetters } from 'vuex'
-import ConsoleBrand from '@/components/ConsoleBrand.vue'
 import SidebarItem from './SidebarItem'
 
 export default {
-    components: { ConsoleBrand, SidebarItem },
+    components: { SidebarItem },
     computed: {
         ...mapGetters([
             'sidebar'

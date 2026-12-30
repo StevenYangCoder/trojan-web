@@ -1,5 +1,8 @@
 export default {
     console: {
+        language: '语言',
+        homeSettings: '首页设置',
+        title: '控制台',
         dark: '切换深色模式',
         light: '切换浅色模式',
         directory: '用户列表',

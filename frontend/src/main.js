@@ -1,3 +1,4 @@
+import { homeText } from '@/utils/home-locale.mjs'
 import { createApp } from 'vue'
 import App from '@/App'
 import ElementPlus from 'element-plus'
@@ -18,7 +19,7 @@ router.beforeEach(async (to) => {
     }
     if (store.state.isAdmin === null) {
         const result = await store.dispatch('loginUser')
-        document.title = result.data.title || '控制台'
+        document.title = homeText(result.data, i18n.global.locale.startsWith('en'), 'title') || i18n.global.t('console.title')
         store.commit('SET_TITLE', document.title)
     }
     if (to.path === '/login' || to.path === '/register') return store.state.isAdmin ? '/dashboard' : '/user'
