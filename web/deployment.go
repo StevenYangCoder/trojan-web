@@ -39,15 +39,16 @@ func deploymentHandler(next http.Handler) http.Handler {
 		path := request.URL.Path
 		if path == "/api" || strings.HasPrefix(path, "/api/") {
 			path = strings.TrimPrefix(path, "/api")
-			if !isAPIPath(path) {
-				http.NotFound(w, request)
-				return
+			// 未知路径保留原前缀交给统一鉴权，不能借前缀访问静态文件。
+			if isAPIPath(path) {
+				copy := request.Clone(request.Context())
+				copy.URL.Path, copy.URL.RawPath = path, ""
+				request = copy
 			}
-			copy := request.Clone(request.Context())
-			copy.URL.Path, copy.URL.RawPath = path, ""
-			request = copy
 		}
-		if isAPIPath(path) {
+		if request.URL.Path != "/" && !strings.HasPrefix(request.URL.Path, "/static/") {
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Add("Vary", "Origin")
 			if !allowedWebOrigin(request) {
 				http.Error(w, "frontend origin is not allowed", http.StatusForbidden)

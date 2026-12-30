@@ -21,7 +21,7 @@ instance.interceptors.response.use(response => {
     const response = error.response
     if (response?.status === 401) {
         store.commit('LOGIN_OUT')
-        if (error.config?.url !== '/auth/login') window.location.hash = '#/login'
+        location.replace(location.pathname)
     }
     if (!store.state.noerror) ElMessage.error(response?.data?.message || response?.data?.Msg || i18n.global.t('request.connectError'))
     return Promise.reject(response || error)

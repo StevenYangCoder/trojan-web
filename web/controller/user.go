@@ -162,21 +162,18 @@ func CancelExpire(id uint) *ResponseBody {
 	return &responseBody
 }
 
-// ClashSubInfo 获取clash订阅信息
-func ClashSubInfo(c *gin.Context) {
+// ClashSubInfo 仅在订阅凭据有效时写出配置，验证失败由调用方统一响应。
+func ClashSubInfo(c *gin.Context) bool {
 	token := c.Query("token")
 	if token == "" {
-		c.String(200, "token is null")
-		return
+		return false
 	}
 	decodeByte, err := base64.StdEncoding.DecodeString(token)
 	if err != nil {
-		c.String(200, "token is error")
-		return
+		return false
 	}
 	if !gjson.GetBytes(decodeByte, "user").Exists() || !gjson.GetBytes(decodeByte, "pass").Exists() {
-		c.String(200, "token is error")
-		return
+		return false
 	}
 	username := gjson.GetBytes(decodeByte, "user").String()
 	password := gjson.GetBytes(decodeByte, "pass").String()
@@ -185,7 +182,7 @@ func ClashSubInfo(c *gin.Context) {
 	user := mysql.GetUserByName(username)
 	if user != nil {
 		pass, _ := base64.StdEncoding.DecodeString(user.Password)
-		if password == string(pass) {
+		if password != "" && password == string(pass) {
 			var wsData, wsHost string
 			userInfo := fmt.Sprintf("upload=%d, download=%d", user.Upload, user.Download)
 			if user.Quota != -1 {
@@ -226,8 +223,8 @@ proxy-groups:
 %s
 `, proxyData, name, clashRules())
 			c.String(200, result)
-			return
+			return true
 		}
 	}
-	c.String(200, "token is error")
+	return false
 }

@@ -57,14 +57,14 @@ function finishText() {
 <style scoped>
 .rule-builder { display: grid; grid-template-columns: 144px minmax(120px, 1fr) 160px auto; gap: 12px; align-items: center; }
 .rules-list { list-style: none; padding: 0; }
-.rule-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; border-bottom: 1px solid #ebeef5; padding: 12px 0; }
+.rule-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 12px 0; }
 .rule-content { display: flex; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .rule-content code { white-space: pre-wrap; }
 .rule-actions { display: flex; flex-shrink: 0; }
 .default-rule { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 0; }
 .default-rule .el-select { width: 200px; }
-.raw-editor { margin-top: 16px; } summary { cursor: pointer; margin-bottom: 16px; color: #409eff; }
-.hint { font-size: 12px; color: #606266; }
+.raw-editor { margin-top: 16px; } summary { cursor: pointer; margin-bottom: 16px; color: var(--up); }
+.hint { font-size: 12px; color: var(--muted); }
 @media (max-width: 1000px) { .rule-builder { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .rule-builder { grid-template-columns: minmax(0, 1fr); } .rule-row, .default-rule { align-items: flex-start; flex-direction: column; } .rule-actions { align-self: flex-end; } }
 </style>

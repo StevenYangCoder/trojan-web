@@ -20,7 +20,7 @@ trojan多用户管理部署程序
 - 支持trojan://分享链接和二维码分享(仅限web页面)
 - 支持转化为clash订阅地址并导入到[clash_for_windows](https://github.com/Fndroid/clash_for_windows_pkg/releases)(仅限web页面)
 - 限制用户使用期限
-- 每用户自动识别 SOCKS5 / HTTP / HTTPS 出站与 Clash 风格路由设置，入口位于用户管理的“编辑 → 出站与路由”，支持修改即生效的单用户热更新和代理连接测试（[使用说明](docs/user-routing.md)）
+- 每用户自动识别 SOCKS5 / HTTP / HTTPS 出站与 Clash 风格路由设置，入口位于用户管理的“编辑 → 出站路由”，支持修改即生效的单用户热更新和代理连接测试（[使用说明](docs/user-routing.md)）
 
 ## 安装方式
 
@@ -37,8 +37,8 @@ curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/ins
 本二开版本使用 [StevenYangCoder/trojan-go](https://github.com/StevenYangCoder/trojan-go) 内核及本仓库构建的管理端，请从各自 Releases 下载制品。原上游的一键安装脚本和 Docker 镜像不适用于本版本。
 
 - `trojan-web-linux-*.tar.gz`：含前端的一体化管理程序。
-- `trojan-web-api-linux-*.tar.gz`：纯后端程序。
-- `trojan-web-frontend.tar.gz`：独立前端资源。
+- `trojan-web-api-linux-*.tar.gz`：分离部署后端，包含登录后加载的管理资源。
+- `trojan-web-frontend.tar.gz`：独立部署的公开登录入口。
 
 源码构建及二开内核安装步骤见 [部署说明](docs/deployment.md)。
 
@@ -86,7 +86,7 @@ Flags:
 
 ## 本仓库的前后端构建
 
-原版 Vue 前端位于 `frontend/`。`make build` 构建包含前端的完整程序，`make backend` 构建纯后端。分离部署、API 地址、WebSocket 和本地开发见 [部署说明](docs/deployment.md)。
+原版 Vue 前端位于 `frontend/`。`make build` 构建包含前端的完整程序，`make backend` 构建分离部署后端，只有登录后的请求可以加载控制台资源。分离部署、API 地址、WebSocket 和本地开发见 [部署说明](docs/deployment.md)。
 
 正式 Tag 与版本使用 `v主版本.次版本.修订号`，dev 仅使用独立预发布标签，详见[版本约定](docs/versioning.md)。
 

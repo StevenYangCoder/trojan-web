@@ -30,17 +30,6 @@ import Layout from '@/views/layout'
  */
 export const constantRoutes = [
     {
-        path: '/login',
-        component: () => import('@/views/login/login'),
-        hidden: true
-    },
-    {
-        path: '/register',
-        component: () => import('@/views/login/register'),
-        hidden: true
-    },
-
-    {
         path: '/404',
         component: () => import('@/views/errorPage/404'),
         hidden: true

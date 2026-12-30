@@ -1,4 +1,4 @@
-export const apiBase = (import.meta.env?.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+export const apiBase = (globalThis.document?.documentElement?.dataset?.apiBase || import.meta.env?.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 
 // resolveAPIURL 统一处理同源反向代理和独立 API 域名。
 export function resolveAPIURL(base, path, origin) {

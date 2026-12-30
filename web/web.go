@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 	"trojan/core"
 	"trojan/util"
@@ -163,15 +164,23 @@ func commonRouter(router *gin.Engine) {
 func staticRouter(router *gin.Engine) {
 	staticFS, err := fs.Sub(f, "templates/static")
 	if err == nil {
-		router.StaticFS("/static", http.FS(staticFS))
+		// 只允许读取公开构建目录的普通文件，不返回目录清单。
+		router.GET("/static/*file", func(c *gin.Context) {
+			name := strings.TrimPrefix(c.Param("file"), "/")
+			if !fs.ValidPath(name) || strings.Contains(name, "/") || !(strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".css")) {
+				c.AbortWithStatus(http.StatusNotFound)
+				return
+			}
+			c.FileFromFS(name, http.FS(staticFS))
+		})
 	}
 	router.GET("/", func(c *gin.Context) {
 		index, err := f.ReadFile("templates/index.html")
 		if err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"message": "未捆绑管理界面，请独立部署 frontend，或使用 make build 构建完整程序"})
+			c.AbortWithStatus(http.StatusServiceUnavailable)
 			return
 		}
-		c.Header("Cache-Control", "no-cache")
+		c.Header("Cache-Control", "no-store")
 		c.Data(http.StatusOK, "text/html; charset=utf-8", index)
 	})
 	router.GET("/routing", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/#/user/routing") })
@@ -179,7 +188,9 @@ func staticRouter(router *gin.Engine) {
 
 func noTokenRouter(router *gin.Engine) {
 	router.GET("/trojan/user/subscribe", func(c *gin.Context) {
-		controller.ClashSubInfo(c)
+		if !controller.ClashSubInfo(c) {
+			sessionError(c, http.StatusUnauthorized)
+		}
 	})
 }
 
@@ -201,6 +212,8 @@ func Start(host string, port, timeout int, isSSL bool) {
 	}
 	router := gin.Default()
 	router.SetTrustedProxies(nil)
+	// 禁止自动纠正路径时在重定向链接中回显管理端接口名称。
+	router.RedirectTrailingSlash = false
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
 	if os.Getenv("TROJAN_WEB_API_ONLY") != "1" {
 		staticRouter(router)

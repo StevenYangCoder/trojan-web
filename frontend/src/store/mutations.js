@@ -3,7 +3,9 @@ export default {
         state.UserToken = token
     },
     LOGIN_OUT(state) {
-        state.UserToken = ''
+        localStorage.removeItem('token')
+        localStorage.removeItem('docTitle')
+        localStorage.removeItem('type')
         state.isAdmin = null
     },
     SET_ADMIN(state, bool) {
