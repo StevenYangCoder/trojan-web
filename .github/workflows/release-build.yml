@@ -39,6 +39,10 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Verify traffic statistics with MySQL
+        env:
+          TRAFFIC_TEST_DSN: 'root:installer-database-test-only@tcp(127.0.0.1:33306)/'
+        run: go test -race ./internal/trafficstats ./web -timeout 120s
       - name: Build and verify release packages
         env:
           RELEASE_VERSION: ${{ github.ref_name }}

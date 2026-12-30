@@ -82,6 +82,13 @@ export const constantRoutes = [
                 meta: { title: 'user', icon: 'user', breadcrumb: false }
             },
             {
+                path: 'detail',
+                name: 'traffic',
+                hidden: true,
+                component: () => import('@/views/traffic/index.vue'),
+                meta: { title: 'traffic', activeMenu: '/user/' }
+            },
+            {
                 path: 'routing',
                 name: 'routing',
                 hidden: true,

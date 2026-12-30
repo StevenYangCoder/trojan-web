@@ -9,6 +9,7 @@ export default {
     setupPass: 'setup admin password',
     inputNotNull: "username or password can't be null!",
     route: {
+        traffic: "Traffic Details",
         routing: "Outbounds & Routing",
         dashboard: 'Dashboard',
         trojan: 'Trojan',

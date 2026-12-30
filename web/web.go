@@ -210,6 +210,7 @@ func Start(host string, port, timeout int, isSSL bool) {
 	trojanRouter(router)
 	userRouter(router)
 	routingRouter(router)
+	trafficRouter(router)
 	dataRouter(router)
 	commonRouter(router)
 	if localCore != nil {

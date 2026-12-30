@@ -36,6 +36,7 @@ for arch in amd64 arm64; do
         cp docs/deployment.md "$stage/DEPLOYMENT.md"
         cp docs/versioning.md "$stage/VERSIONING.md"
         cp CHANGELOG.md "$stage/CHANGELOG.md"
+    cp docs/traffic-statistics.md "$stage/TRAFFIC_STATISTICS.md"
         cp docs/user-routing.md "$stage/USER_ROUTING.md"
         tar -czf "$output/$name.tar.gz" -C "$stage" .
     done

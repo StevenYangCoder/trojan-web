@@ -2,6 +2,7 @@
   <div>
     <el-form :inline="true" label-width="80px">
     <el-form-item>
+        <RetentionSettings v-if="isAdmin" style="margin-right:12px" />
         <el-button-group>
             <el-button type="primary" :icon="Refresh" @click="refresh()">{{ textShow($t('refresh')) }}</el-button>
             <el-button type="primary" :icon="Plus" @click="commonType=2;userInfo.username='';userInfo.password='';userVisible=true" v-if="isAdmin">{{ textShow($t('add')) }}</el-button>
@@ -57,7 +58,7 @@
         </template>
         </el-table-column>
         <el-table-column
-        width="170"
+        width="220"
         align="center">
         <template #header>
             <el-input
@@ -66,6 +67,7 @@
             <div v-if="!isAdmin">{{ $t('user.operate') }}</div>
         </template>
         <template #default="scope">
+            <el-button link type="primary" @click="$router.push({ name: 'traffic', query: { username: scope.row.Username } })">详情</el-button>
             <el-dropdown>
                 <el-button type="primary" link style="margin-top:2.6px">
                     {{ $t('edit') }}
@@ -173,6 +175,7 @@
 </template>
 
 <script>
+import RetentionSettings from '../traffic/RetentionSettings.vue'
 import { userList, addUser, delUser, updateUser, setExpire, cancelExpire } from '@/api/user'
 import { Refresh, Plus, RefreshLeft, Scissor, Delete } from '@element-plus/icons-vue'
 import { setQuota, cleanData } from '@/api/data'
@@ -184,6 +187,7 @@ import dayjs from 'dayjs'
 import { apiURL } from '@/utils/endpoints.mjs'
 
 export default {
+    components: { RetentionSettings },
     setup() {
         return {
             Refresh,

@@ -30,6 +30,7 @@ export default {
     setupPass: '设置admin密码',
     inputNotNull: '用户名或密码不能为空!',
     route: {
+        traffic: "流量详情",
         routing: "出站与路由",
         dashboard: '首页',
         trojan: 'trojan管理',
