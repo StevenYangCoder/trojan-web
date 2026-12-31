@@ -1,5 +1,6 @@
 import { mountLanguagePicker } from './utils/language-picker'
 import { localizeHome } from './utils/home-locale.mjs'
+import { loginParameters } from './utils/login-parameters.mjs'
 import './entry.css'
 import { mountHomeBody } from './utils/home-html.mjs'
 import { setDark } from './appearance.js'
@@ -171,7 +172,7 @@ async function start() {
         error.textContent = ''
         button.disabled = true
         try {
-            const body = new URLSearchParams({ username: fields.get('username') || 'admin', password: sha224(password).toString() })
+            const body = loginParameters(fields, sha224(password).toString(), setup)
             const result = await fetch(endpoint(setup ? 'register' : 'login'), { method: 'POST', body })
             if (result.status === 401) {
                 error.textContent = t('用户名或密码错误', 'Invalid username or password')
