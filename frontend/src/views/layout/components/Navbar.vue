@@ -75,16 +75,7 @@
                     </span>
                 </template>
             </el-dialog>
-            <el-dialog :modal="false" :title="$t('navbar.importExport')" v-model="importExportVisible" :width="dialogWidth">
-                <el-tooltip effect="dark" :content="$t('navbar.exportTip')" placement="top">
-                    <el-button type="primary" @click="downloadCsv(); importExportVisible=false">{{ $t('navbar.exportCsv') }}</el-button>
-                </el-tooltip>
-                <el-tooltip effect="dark" :content="$t('navbar.importTip')" placement="top">
-                    <el-upload accept=".csv" :action="uploadUrl" :on-success="uploadSuccess">
-                        <el-button type="primary">{{ $t('navbar.importCsv') }}</el-button>
-                    </el-upload>
-                </el-tooltip>
-            </el-dialog>
+            <TransferDialog v-model="importExportVisible" />
             <el-dialog :modal="false" :title="$t('navbar.passwordTitle')" v-model="dialogVisible" :width="dialogWidth">
                 <el-form :model="form" :rules="registerRules" ref="form" label-position="left">
                     <el-form-item prop="password1">
@@ -116,6 +107,7 @@ import { House, Lock, Document, Upload, Calendar, InfoFilled, Sunny, Moon, Grid,
 import { mapGetters, mapState } from 'vuex'
 import Breadcrumb from '@/components/Breadcrumb'
 import PublicSettings from './PublicSettings.vue'
+import TransferDialog from './TransferDialog.vue'
 import Hamburger from '@/components/Hamburger'
 import CryptoJS from 'crypto-js'
 import { apiURL } from '@/utils/endpoints.mjs'
@@ -172,7 +164,7 @@ export default {
         }
     },
     components: {
-        LanguagePicker, HomeSettings, Grid, Monitor, User, ArrowDown,
+        TransferDialog, LanguagePicker, HomeSettings, Grid, Monitor, User, ArrowDown,
         PublicSettings,
         Breadcrumb,
         Hamburger
