@@ -92,9 +92,9 @@ go test -tags webui ./...
 
 默认 `go build` 只提供数据 API，不能配合新版登录页加载控制台。`privateui` 仅嵌入受保护的管理资源，`webui` 同时嵌入公开登录页。旧 `/routing` 地址在捆绑模式中跳转到 `/#/user/routing`。
 
-## 二开内核来源
+## 内核来源
 
-管理端仅支持 `StevenYangCoder/trojan-go` 二开内核。默认从该仓库的 GitHub Releases 下载当前架构的发行包（`trojan-go-linux-amd64.zip` 或 `trojan-go-linux-armv8.zip`），不会回退到上游。未发布本次二开代码的发行包时，请先构建并安装本地产物：
+管理端仅支持 `StevenYangCoder/trojan-go` 内核。默认从该仓库的 GitHub Releases 下载当前架构的发行包（`trojan-go-linux-amd64.zip` 或 `trojan-go-linux-armv8.zip`），不会回退到上游。未发布本次代码的发行包时，请先构建并安装本地产物：
 
 ```sh
 # 在你的 trojan-go 项目中构建服务器对应架构的 Linux 内核
@@ -107,11 +107,11 @@ sudo TROJAN_CORE_SOURCE=/path/to/trojan-go-custom ./build/trojan update
 
 安装前先调用 `-user-routing-capabilities`，要求返回 `{"user_routing":1}`，校验失败时保留原文件且不重启服务。已有服务端 JSON 配置不会被更新覆盖。所有管理端部署方式在启动时也会校验内核能力，拒绝不支持该能力的内核。
 
-`TROJAN_LOCAL_MODE=1` 使用已指定的本地二开内核，网页“更新”会返回明确错误；本地开发应编译并替换 `TROJAN_CORE_BIN` 对应文件。生产服务的安装和更新仍需要服务器上的相应权限。
+`TROJAN_LOCAL_MODE=1` 使用已指定的本地内核，网页“更新”会返回明确错误；本地开发应编译并替换 `TROJAN_CORE_BIN` 对应文件。生产服务的安装和更新仍需要服务器上的相应权限。
 
-出站路由支持单用户热更新，要求二开内核 `v0.1.0-user-routing.2` 或更新版本。通过配置旁权限为 0600 的 Unix socket 更新，不新增监听端口。热更新立即断开当前用户的旧连接，其他用户不受影响。旧内核首次升级需要重启一次；缺少热更新能力时页面会提示升级，不会自动重启服务。
+出站路由支持单用户热更新，要求内核 `v0.1.0-user-routing.2` 或更新版本。通过配置旁权限为 0600 的 Unix socket 更新，不新增监听端口。热更新立即断开当前用户的旧连接，其他用户不受影响。旧内核首次升级需要重启一次；缺少热更新能力时页面会提示升级，不会自动重启服务。
 
-从 v0.3.0 起，节点和规则修改通过单个 commit 接口自动保存并生效，页面不再提供全局保存及热更新按钮。出站自动识别 SOCKS5、HTTPS、HTTP，多协议可用时优先 SOCKS5；HTTP/HTTPS 的实际转发要求同版二开内核。
+从 v0.3.0 起，节点和规则修改通过单个 commit 接口自动保存并生效，页面不再提供全局保存及热更新按钮。出站自动识别 SOCKS5、HTTPS、HTTP，多协议可用时优先 SOCKS5；HTTP/HTTPS 的实际转发要求同版内核。
 
 ## 公开首页内容
 

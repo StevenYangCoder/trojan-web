@@ -57,7 +57,7 @@ p.write_text(json.dumps(data))
             'var/lib/trojan-manager/state': b'keep-admin-and-jwt',
         }
 
-    def run_shell(self, script, success=True):
+    def run_shell(self, script, success=True, allow_stderr=False):
         prelude = '''source "$INSTALLER"
 set_paths "$TEST_ROOT"
 TASK_TEMP="$TEST_WORK"
@@ -73,7 +73,8 @@ CANDIDATE_CONFIG="$TASK_TEMP/config.json"
         result = subprocess.run(['bash', '-c', prelude + script], env=self.env, text=True, capture_output=True)
         if success:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stderr, "", result.stderr)
+            if not allow_stderr:
+                self.assertEqual(result.stderr, "", result.stderr)
         else:
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
@@ -89,6 +90,58 @@ CANDIDATE_CONFIG="$TASK_TEMP/config.json"
         (self.work / 'core').write_bytes(b'new-core')
         (self.work / 'installer').write_bytes(b'new-installer')
         (self.work / 'config.json').write_text('{"mysql":{"password":"initial-secret"}}\n')
+
+    def seed_backups(self):
+        root=self.root / 'var/backups/trojan-web'
+        root.mkdir(parents=True,exist_ok=True)
+        for i in range(5):
+            folder=root / f'2020010{i+1}T000000Z.ABC123'
+            folder.mkdir()
+            (folder / 'MANAGER_BIN').write_text('old binary')
+        return root
+
+    def test_success_prunes_only_old_backups(self):
+        self.old_install()
+        self.candidates()
+        root=self.seed_backups()
+        (root / 'manual-copy').mkdir()
+        outside=self.base / 'outside'
+        outside.mkdir()
+        (outside / 'keep').write_text('keep')
+        (root / '20190101T000000Z.LINK00').symlink_to(outside,target_is_directory=True)
+        self.run_shell('ACTION=update\ntrap cleanup EXIT\nhealth_check() { return 0; }\napply_install\n')
+        backups=[p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and p.name!='manual-copy']
+        self.assertEqual(len(backups),3)
+        self.assertTrue((root/'20200104T000000Z.ABC123').exists())
+        self.assertTrue((root/'20200105T000000Z.ABC123').exists())
+        self.assertTrue((root/'manual-copy').exists())
+        self.assertTrue((outside/'keep').exists())
+
+    def test_cleanup_failure_does_not_rollback_success(self):
+        self.old_install()
+        self.candidates()
+        self.seed_backups()
+        script='ACTION=update\ntrap cleanup EXIT\nhealth_check() { return 0; }\nprune_backups() { return 1; }\napply_install\n'
+        result=self.run_shell(script,allow_stderr=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('旧备份清理失败',result.stderr)
+        self.assertEqual((self.root/'usr/local/bin/trojan').read_bytes(),b'new-manager')
+
+    def test_failed_update_keeps_all_backups(self):
+        self.old_install()
+        self.candidates()
+        root=self.seed_backups()
+        self.run_shell('ACTION=update\ntrap cleanup EXIT\nhealth_check() { return 1; }\napply_install\n',success=False)
+        self.assertEqual(len(list(root.iterdir())),6)
+        self.assertEqual((self.root/'usr/local/bin/trojan').read_bytes(),b'old-manager')
+
+    def test_without_health_check_keeps_all_backups(self):
+        self.old_install()
+        self.candidates()
+        root=self.seed_backups()
+        self.state.write_text(json.dumps({name:{'active':False,'enabled':False} for name in ('trojan','trojan-web','trojan-fallback')}))
+        self.run_shell('ACTION=update\nNO_START=1\ntrap cleanup EXIT\nhealth_check() { exit 99; }\napply_install\n')
+        self.assertEqual(len(list(root.iterdir())),6)
 
     def test_update_preserves_config_accounts_and_routing(self):
         self.old_install()

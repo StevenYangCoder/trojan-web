@@ -1,5 +1,5 @@
 #!/bin/bash
-# 安装来源固定为本项目的二开内核，禁止回退到原版发行包。
+# 安装来源固定为本项目的内核，禁止回退到原版发行包。
 set -euo pipefail
 CORE_REPOSITORY="StevenYangCoder/trojan-go"
 INSTALL_VERSION=""
@@ -44,24 +44,24 @@ if [[ -z "$candidate" ]]; then
         tag=$(printf '%s' "$metadata" | grep '"tag_name"' | head -n 1 | cut -d '"' -f 4) || true
     fi
     if [[ -z "${tag:-}" || ! "$tag" =~ ^v?[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-        echo "未找到 $CORE_REPOSITORY 可用发行版，请发布二开内核或设置 TROJAN_CORE_SOURCE。" >&2; exit 1
+        echo "未找到 $CORE_REPOSITORY 可用发行版，请发布内核或设置 TROJAN_CORE_SOURCE。" >&2; exit 1
     fi
-    echo "下载二开内核 $CORE_REPOSITORY $tag ..."
+    echo "下载内核 $CORE_REPOSITORY $tag ..."
     curl -fL --connect-timeout 10 --max-time 180 -o "$task_tmp/core.zip" "https://github.com/$CORE_REPOSITORY/releases/download/$tag/$archive"
     unzip -q "$task_tmp/core.zip" -d "$task_tmp/core"
     candidate="$task_tmp/core/trojan-go"
     chmod u+x "$candidate"
 fi
 if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
-    echo '二开内核文件不存在或不可执行。' >&2; exit 1
+    echo '内核文件不存在或不可执行。' >&2; exit 1
 fi
 # 验证后才允许覆盖内核；不支持用户路由的上游版本不会被安装。
 capabilities=$("$candidate" -user-routing-capabilities) || { echo '内核能力查询失败。' >&2; exit 1; }
 if [[ $(printf '%s' "$capabilities" | tr -d '[:space:]') != '{"user_routing":1}' ]]; then
-    echo '需要支持 user_routing=1 的二开 trojan-go，拒绝安装原版或不兼容内核。' >&2; exit 1
+    echo '需要支持 user_routing=1 的 trojan-go，拒绝安装原版或不兼容内核。' >&2; exit 1
 fi
 if [[ "$CHECK_ONLY" == 1 ]]; then
-    echo '二开内核能力校验通过。'; exit 0
+    echo '内核能力校验通过。'; exit 0
 fi
 mkdir -p "$(dirname "$BINARYPATH")" "$(dirname "$CONFIGPATH")"
 # 使用同目录替换，避免安装失败时留下不完整的运行文件。
@@ -150,4 +150,4 @@ EOF
     systemctl daemon-reload
 fi
 
-echo '二开 trojan-go 内核安装完成。'
+echo 'trojan-go 内核安装完成。'

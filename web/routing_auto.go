@@ -24,7 +24,7 @@ func checkRoutingOutbounds(ctx context.Context) error {
 		Version int `json:"user_routing_outbounds"`
 	}
 	if err != nil || json.Unmarshal(data, &capability) != nil || capability.Version != 1 {
-		return fmt.Errorf("请先升级支持 HTTP/HTTPS 出站的二开内核（v0.3.0 或更新版本）")
+		return fmt.Errorf("请先升级支持 HTTP/HTTPS 出站的内核（v0.3.0 或更新版本）")
 	}
 	return nil
 }

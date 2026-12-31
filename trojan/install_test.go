@@ -43,7 +43,7 @@ func TestInstallerRejectsUnsupportedCore(t *testing.T) {
 	}
 }
 
-// TestInstallerDoesNotFallback 验证二开仓库没有发行版时直接失败，禁止回退下载上游。
+// TestInstallerDoesNotFallback 验证仓库没有发行版时直接失败，禁止回退下载上游。
 func TestInstallerDoesNotFallback(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "download-url")

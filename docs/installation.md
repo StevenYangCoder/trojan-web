@@ -2,7 +2,7 @@
 
 旧 Jrohy 安装的保留数据库接管流程见 [旧版迁移](migration.md)。
 
-支持使用 systemd 的 Linux AMD64 / ARM64 服务器。管理端和内核均从 `StevenYangCoder` 的二开仓库 Releases 下载，默认选择最新完整正式版，支持手动选择符合规则的预发布制品，不会回退到上游。
+支持使用 systemd 的 Linux AMD64 / ARM64 服务器。管理端和内核均从 `StevenYangCoder` 的仓库 Releases 下载，默认选择最新完整正式版，支持手动选择符合规则的预发布制品，不会回退到上游。
 
 ## 一键安装
 
@@ -18,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/ins
 - 已存在的 MySQL 数据库地址、库名和账号密码。脚本不安装数据库，也不删除、重建数据库；首次初始化仅在表不存在时创建 `users` 表；已有表只做字段查询，不执行建表、改表或用户记录更新。
 - 管理员 `admin` 的密码，至少 12 字节，不回显、不进入命令行参数或安装日志。
 
-脚本先下载并校验管理端、二开内核和安装脚本的 SHA-256，再校验证书、MySQL 连接和内核的 `user_routing=1` 能力。全部通过后注册 `trojan-fallback.service`、`trojan.service` 和 `trojan-web.service` 并启动。
+脚本先下载并校验管理端、内核和安装脚本的 SHA-256，再校验证书、MySQL 连接和内核的 `user_routing=1` 能力。全部通过后注册 `trojan-fallback.service`、`trojan.service` 和 `trojan-web.service` 并启动。
 
 脚本同时启动仅监听 `127.0.0.1:18080` 的固定 HTTP 回落页面，确保全新服务器不依赖已有 Nginx；它只返回静态欢迎页，不提供管理接口。首次交互生成的代理配置会使用此回落目标。导入配置时沿用原 `remote_addr` / `remote_port`，需确保该目标可连接；如果目标是本机，可改为内置的 `127.0.0.1:18080`。
 
@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/ins
 sudo trojan updateWeb
 ```
 
-更新同时覆盖管理端、二开内核和更新脚本，保留服务器 JSON、MySQL 数据、管理员密码、JWT 密钥、每用户路由及自定义服务环境变量。监听地址、端口和前后端部署模式沿用上次安装设置。更新会短暂停止代理及管理服务，中断现有连接。
+更新同时覆盖管理端、内核和更新脚本，保留服务器 JSON、MySQL 数据、管理员密码、JWT 密钥、每用户路由及自定义服务环境变量。监听地址、端口和前后端部署模式沿用上次安装设置。更新会短暂停止代理及管理服务，中断现有连接。
 
 所有下载和预检均在停止服务之前完成。替换后检查管理接口与代理监听端口；如果失败，会自动恢复旧二进制、脚本、服务文件、配置、LevelDB 和原先的服务状态。首次安装失败时，新文件移入备份目录，避免残留已启用服务。脚本不会回滚或删除 MySQL 数据。
 
@@ -99,7 +99,7 @@ sudo bash install.sh update --no-start
 | 内容 | 路径 |
 |---|---|
 | 管理程序 | `/usr/local/bin/trojan` |
-| 二开内核 | `/usr/bin/trojan/trojan` |
+| 内核 | `/usr/bin/trojan/trojan` |
 | 更新脚本 | `/usr/local/lib/trojan-web/install.sh` |
 | 代理、MySQL、路由配置 | `/usr/local/etc/trojan/config.json` |
 | 管理账号和 JWT | `/var/lib/trojan-manager` |
@@ -107,7 +107,7 @@ sudo bash install.sh update --no-start
 | 安装版本、端口和模式 | `/etc/trojan-web/install-state.json` |
 | 更新前完整快照 | `/var/backups/trojan-web/<时间戳.随机后缀>` |
 
-备份目录权限为 `700`，包含数据库连接配置等私有数据；脚本不会自动删除备份。更新期间使用独占锁防止同时替换程序。
+备份目录权限为 `700`，包含数据库连接配置等私有数据；安装/更新成功并通过健康检查后自动保留最近 3 次备份（包含本次），删除更早的脚本备份。更新失败或未执行健康检查时不清理。清理失败只记录警告，不回滚已成功的更新。更新期间使用独占锁防止同时替换程序。
 
 ```sh
 systemctl status trojan-fallback trojan trojan-web

@@ -198,7 +198,7 @@ func noTokenRouter(router *gin.Engine) {
 
 // Start web启动入口
 func Start(host string, port, timeout int, isSSL bool) {
-	// 所有部署方式都要求二开内核，避免原版静默忽略用户路由配置。
+	// 所有部署方式都要求内核，避免原版静默忽略用户路由配置。
 	if err := checkRoutingEngine(context.Background()); err != nil {
 		fmt.Println(err)
 		return

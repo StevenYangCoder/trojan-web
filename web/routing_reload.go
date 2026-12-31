@@ -27,7 +27,7 @@ func checkRoutingHotReload(ctx context.Context) error {
 		Reload int `json:"user_routing_reload"`
 	}
 	if err != nil || json.Unmarshal(data, &result) != nil || result.Reload != 1 {
-		return fmt.Errorf("需要升级支持热更新的二开 trojan-go 内核；不会自动重启服务")
+		return fmt.Errorf("需要升级支持热更新的 trojan-go 内核；不会自动重启服务")
 	}
 	return nil
 }

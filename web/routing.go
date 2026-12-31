@@ -91,7 +91,7 @@ func checkRoutingEngine(ctx context.Context) error {
 		UserRouting int `json:"user_routing"`
 	}
 	if err != nil || json.Unmarshal(data, &version) != nil || version.UserRouting != 1 {
-		return fmt.Errorf("需要使用 StevenYangCoder/trojan-go 二开内核（user_routing=1），请检查 TROJAN_CORE_BIN")
+		return fmt.Errorf("需要使用 StevenYangCoder/trojan-go 内核（user_routing=1），请检查 TROJAN_CORE_BIN")
 	}
 	return nil
 }
@@ -262,7 +262,7 @@ func (h *routingHandlers) apply(c *gin.Context) {
 		return
 	}
 	if h.checkHotReload == nil || h.reload == nil {
-		c.JSON(http.StatusConflict, gin.H{"message": "请先升级支持热更新的二开内核，路由应用不会回退到重启服务"})
+		c.JSON(http.StatusConflict, gin.H{"message": "请先升级支持热更新的内核，路由应用不会回退到重启服务"})
 		return
 	}
 	if err := h.checkHotReload(c.Request.Context()); err != nil {

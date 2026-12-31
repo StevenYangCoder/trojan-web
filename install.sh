@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 安装和更新本仓库管理端及二开内核，下载失败或健康检查失败时保留旧版本。
+# 安装和更新本仓库管理端及内核，下载失败或健康检查失败时保留旧版本。
 set -Eeuo pipefail
 umask 077
 WEB_REPOSITORY=StevenYangCoder/trojan-web
@@ -51,7 +51,7 @@ usage() {
 用法：bash install.sh [install|update|check] [选项]
 不指定操作时自动安装或更新。仅支持 Linux systemd，AMD64/ARM64。
   --version TAG                 管理端版本，默认最新完整正式版
-  --core-version TAG            二开内核版本，默认最新完整正式版
+  --core-version TAG            内核版本，默认最新完整正式版
   --config FILE                 首次安装导入现有服务器 JSON，不用于覆盖更新配置
   --admin-password-file FILE    首次管理员密码文件，必须仅当前用户可读
   --bind IP                     Web 监听 IP，首次默认 127.0.0.1
@@ -344,6 +344,23 @@ backup_files() {
     TRANSACTION=1
 }
 
+# prune_backups 仅在事务成功且健康检查通过后保留最近三份有效备份，忽略其他文件和符号链接。
+prune_backups() {
+    python3 - "$BACKUP_ROOT" "$BACKUP" <<'PYTHON'
+import pathlib,re,shutil,sys
+root=pathlib.Path(sys.argv[1])
+current=pathlib.Path(sys.argv[2])
+pattern=re.compile(r"[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{6}")
+backups=[p for p in root.iterdir() if pattern.fullmatch(p.name) and not p.is_symlink() and p.is_dir()]
+backups.sort(key=lambda p:(p.name[:16],p.stat().st_mtime_ns,p.name),reverse=True)
+keep={current,*[p for p in backups if p!=current][:2]}
+for backup in backups:
+    if backup not in keep:
+        shutil.rmtree(backup)
+        print("已清理旧备份："+str(backup))
+PYTHON
+}
+
 # restore_services 恢复失败前服务的启用和运行状态，不启动原本停止的服务。
 restore_services() {
     if [[ "$WAS_FALLBACK_ENABLED" == 1 ]]; then systemctl enable trojan-fallback >/dev/null 2>&1; else systemctl disable trojan-fallback >/dev/null 2>&1; fi
@@ -373,7 +390,7 @@ rollback() {
     restore_services
 }
 
-# cleanup 即使中途被中断也会回滚，不删除留作人工恢复的私有备份。
+# cleanup 即使中途被中断也会回滚，失败时保留私有备份。
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
@@ -479,6 +496,7 @@ PY
 
 # apply_install 只在全部下载和预检完成后停止服务，并在失败时恢复原状态。
 apply_install() {
+    local health_verified=0
     systemctl is-active --quiet trojan-web 2>/dev/null && WAS_WEB_ACTIVE=1 || true
     systemctl is-active --quiet trojan 2>/dev/null && WAS_CORE_ACTIVE=1 || true
     systemctl is-enabled --quiet trojan-web 2>/dev/null && WAS_WEB_ENABLED=1 || true
@@ -514,10 +532,11 @@ apply_install() {
         systemctl start trojan-web
         systemctl start trojan
         health_check
+        health_verified=1
     else
         # 离线更新仍恢复原本运行的服务，避免一次更新意外长期停服。
         restore_services
-        if [[ "$WAS_WEB_ACTIVE" == 1 && "$WAS_CORE_ACTIVE" == 1 ]]; then health_check; fi
+        if [[ "$WAS_WEB_ACTIVE" == 1 && "$WAS_CORE_ACTIVE" == 1 ]]; then health_check; health_verified=1; fi
     fi
     python3 - "$STATE_FILE" "$WEB_VERSION" "$CORE_VERSION" "$WEB_BIND" "$WEB_PORT" "$WEB_MODE" "$FALLBACK_PORT" "$FALLBACK_ENABLED" <<'PY'
 import json,os,pathlib,sys
@@ -526,7 +545,11 @@ temp.write_text(json.dumps(dict(zip(('web_version','core_version','bind','port',
 PY
     TRANSACTION=0
     SERVICES_STOPPED=0
-    echo "安装/更新成功：管理端 ${WEB_VERSION}，二开内核 ${CORE_VERSION}"
+    # 清理失败只记录警告，不撤销已成功更新的服务。
+    if [[ "$health_verified" == 1 ]]; then
+        prune_backups || echo "警告：旧备份清理失败，请检查 ${BACKUP_ROOT}。" >&2
+    fi
+    echo "安装/更新成功：管理端 ${WEB_VERSION}，内核 ${CORE_VERSION}"
     echo "管理地址：http://${WEB_BIND}:${WEB_PORT}；管理员：admin"
     echo "配置：${CONFIG_FILE}；完整备份：$BACKUP"
 }
@@ -568,7 +591,7 @@ main() {
     core_asset="trojan-go-linux-$core_arch.zip"
     WEB_VERSION="$(resolve_version "$WEB_REPOSITORY" "$WEB_VERSION" "$web_asset")"
     CORE_VERSION="$(resolve_version "$CORE_REPOSITORY" "$CORE_VERSION" "$core_asset")"
-    echo "准备管理端 $WEB_VERSION 和二开内核 $CORE_VERSION ..."
+    echo "准备管理端 $WEB_VERSION 和内核 $CORE_VERSION ..."
     download_verified "$WEB_REPOSITORY" "$WEB_VERSION" "$web_asset" "$TASK_TEMP/web.tar.gz"
     download_verified "$WEB_REPOSITORY" "$WEB_VERSION" install.sh "$TASK_TEMP/installer"
     bash -n "$TASK_TEMP/installer"
@@ -577,7 +600,7 @@ main() {
     extract_binary "$TASK_TEMP/core.zip" zip trojan-go "$TASK_TEMP/core"
     [[ "$(timeout 5 "$TASK_TEMP/core" -user-routing-capabilities)" == '{"user_routing":1}' ]] || die '下载的内核不支持用户路由'
     "$TASK_TEMP/manager" init --help >/dev/null || die '管理端版本过旧，缺少安装初始化命令'
-    if [[ "$ACTION" == check ]]; then echo '制品下载、SHA-256、架构运行和二开能力检查通过，未修改服务。'; return; fi
+    if [[ "$ACTION" == check ]]; then echo '制品下载、SHA-256、架构运行和能力检查通过，未修改服务。'; return; fi
     prepare_config
     if [[ -f "$CONFIG_FILE" ]]; then
         TROJAN_CONFIG="$CANDIDATE_CONFIG" "$TASK_TEMP/manager" init --check

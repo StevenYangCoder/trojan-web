@@ -7,10 +7,10 @@ import (
 	"os/exec"
 )
 
-// updateWebCmd 使用安装时验证并保存的脚本更新管理端和二开内核。
+// updateWebCmd 使用安装时验证并保存的脚本更新管理端和内核。
 var updateWebCmd = &cobra.Command{
 	Use:   "updateWeb",
-	Short: "通过一键安装脚本更新二开管理程序及内核",
+	Short: "通过一键安装脚本更新管理程序及内核",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		const installer = "/usr/local/lib/trojan-web/install.sh"
 		if _, err := os.Stat(installer); err != nil {

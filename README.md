@@ -16,7 +16,7 @@ trojan多用户管理部署程序
 - 集成acme.sh证书申请
 - 生成客户端配置文件
 - 在线实时查看trojan日志
-- 固定使用支持用户路由的二开 trojan-go 内核
+- 固定使用支持用户路由的 trojan-go 内核
 - 支持trojan://分享链接和二维码分享(仅限web页面)
 - 支持转化为clash订阅地址并导入到[clash_for_windows](https://github.com/Fndroid/clash_for_windows_pkg/releases)(仅限web页面)
 - 限制用户使用期限
@@ -34,13 +34,13 @@ curl -fsSL https://raw.githubusercontent.com/StevenYangCoder/trojan-web/main/ins
 
 首次填写现有 MySQL、TLS 证书和管理员密码；安装后可用 `sudo trojan updateWeb` 更新。默认管理地址为 `127.0.0.1:8080`。脚本参数、无人值守部署和回滚说明见 [一键安装文档](docs/installation.md)。
 
-本二开版本使用 [StevenYangCoder/trojan-go](https://github.com/StevenYangCoder/trojan-go) 内核及本仓库构建的管理端，请从各自 Releases 下载制品。原上游的一键安装脚本和 Docker 镜像不适用于本版本。
+本版本使用 [StevenYangCoder/trojan-go](https://github.com/StevenYangCoder/trojan-go) 内核及本仓库构建的管理端，请从各自 Releases 下载制品。原上游的一键安装脚本和 Docker 镜像不适用于本版本。
 
 - `trojan-web-linux-*.tar.gz`：含前端的一体化管理程序。
 - `trojan-web-api-linux-*.tar.gz`：分离部署后端，包含登录后加载的管理资源。
 - `trojan-web-frontend.tar.gz`：独立部署的公开登录入口。
 
-源码构建及二开内核安装步骤见 [部署说明](docs/deployment.md)。
+源码构建及内核安装步骤见 [部署说明](docs/deployment.md)。
 
 ## 运行截图
 ![avatar](asset/1.png)

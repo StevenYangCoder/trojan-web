@@ -27,7 +27,7 @@ migration_usage() {
   --old-config FILE          旧服务器配置；默认从服务检测或使用标准配置路径
   --old-data-dir DIR         旧管理数据；默认 /var/lib/trojan-manager
   --version TAG              固定新管理端版本
-  --core-version TAG         固定二开内核版本
+  --core-version TAG         固定内核版本
   --bind IP --port PORT      新管理端监听参数，默认沿用原管理监听地址和端口
   --mode bundled|api         新管理端部署模式
   --fallback-port PORT       内置回落页面端口，默认 18080
@@ -115,7 +115,7 @@ print(json.dumps({'保留的数据库':{'host':mysql['server_addr'],'port':mysql
 PY
 }
 
-# migration_download 只通过校验证书的 HTTPS 下载二开仓库制品。
+# migration_download 只通过校验证书的 HTTPS 下载仓库制品。
 migration_download() {
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
         --connect-timeout 10 --max-time 300 --retry 2 "$1" -o "$2"
@@ -136,7 +136,7 @@ for release in releases:
     names={a['name'] for a in release.get('assets',[]) if a.get('state')=='uploaded'}
     tag=release.get('tag_name','')
     if not release.get('draft') and {'migrate.sh','install.sh','SHA256SUMS'}<=names and re.fullmatch(r'v[0-9][A-Za-z0-9._-]*',tag):print(tag);break
-else:raise SystemExit('没有带旧版迁移支持的二开 Release，未清理任何文件。')
+else:raise SystemExit('没有带旧版迁移支持的Release，未清理任何文件。')
 PY
 )"
     migration_download "https://github.com/$MIG_REPOSITORY/releases/download/$MIG_VERSION/SHA256SUMS" "$MIG_TEMP/SHA256SUMS"

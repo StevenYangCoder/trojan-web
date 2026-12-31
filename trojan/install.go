@@ -44,10 +44,10 @@ func InstallDocker() {
 	}
 }
 
-// InstallTrojan 仅安装本项目二开内核，校验失败时不替换运行文件或重启服务。
+// InstallTrojan 仅安装本项目内核，校验失败时不替换运行文件或重启服务。
 func InstallTrojan(version string) error {
 	if os.Getenv("TROJAN_LOCAL_MODE") == "1" {
-		return fmt.Errorf("本地模式使用 TROJAN_CORE_BIN 指定的二开内核，请本地编译并替换，不通过网页下载安装")
+		return fmt.Errorf("本地模式使用 TROJAN_CORE_BIN 指定的内核，请本地编译并替换，不通过网页下载安装")
 	}
 	args := []string{"-s", "--"}
 	if version != "" {
@@ -57,7 +57,7 @@ func InstallTrojan(version string) error {
 	command.Stdin = strings.NewReader(string(asset.GetAsset("trojan-install.sh")))
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if err := command.Run(); err != nil {
-		return fmt.Errorf("二开内核安装失败，请检查发行包或 TROJAN_CORE_SOURCE：%w", err)
+		return fmt.Errorf("内核安装失败，请检查发行包或 TROJAN_CORE_SOURCE：%w", err)
 	}
 	util.OpenPort(443)
 	util.SystemctlRestart("trojan")
